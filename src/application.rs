@@ -1,0 +1,49 @@
+use crate::domain::Layout;
+use std::io;
+pub struct SimulationEvent {
+    pub led: Option<(String, bool)>,
+    pub serial: String,
+    pub display: Option<(String, Vec<u8>)>,
+}
+impl SimulationEvent {
+    pub fn serial(serial: String) -> Self {
+        Self {
+            led: None,
+            serial,
+            display: None,
+        }
+    }
+    pub fn led(id: String, on: bool) -> Self {
+        Self {
+            led: Some((id, on)),
+            serial: String::new(),
+            display: None,
+        }
+    }
+    pub fn display(id: String, frame: Vec<u8>) -> Self {
+        Self {
+            led: None,
+            serial: String::new(),
+            display: Some((id, frame)),
+        }
+    }
+}
+pub trait Simulator {
+    fn start(
+        &mut self,
+        firmware: &std::path::Path,
+        wiring: crate::domain::Wiring,
+    ) -> io::Result<async_channel::Receiver<SimulationEvent>>;
+    fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) -> io::Result<()>;
+    fn stop(&mut self);
+    fn is_running(&self) -> bool;
+    fn set_button(&mut self, id: &str, pressed: bool) -> io::Result<()>;
+}
+pub struct Project {
+    pub layout: Layout,
+    pub firmware: Option<std::path::PathBuf>,
+}
+pub trait LayoutStore {
+    fn save(&self, project: &Project) -> io::Result<()>;
+    fn load(&self) -> io::Result<Project>;
+}

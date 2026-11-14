@@ -1,0 +1,427 @@
+use crate::{
+    application::{LayoutStore, Project, Simulator},
+    domain::Layout,
+};
+use gpui::{Context, prelude::*};
+mod board_pins;
+mod components;
+mod history;
+mod view;
+mod wire_menu;
+gpui::actions!(
+    studio,
+    [Run, Stop, Reset, SaveLayout, OpenLayout, Undo, Redo]
+);
+struct ComponentDrag {
+    pointer: gpui::Point<gpui::Pixels>,
+    recorded: bool,
+}
+pub struct Studio {
+    asset_root: std::path::PathBuf,
+    sensors: std::collections::HashMap<String, crate::domain::sht31::Reading>,
+    generation: u64,
+    wire_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
+    pending_pin: Option<crate::domain::PinRef>,
+    firmware: std::path::PathBuf,
+    default_firmware: std::path::PathBuf,
+    drag: Option<ComponentDrag>,
+    pan_pointer: Option<gpui::Point<gpui::Pixels>>,
+    simulator: Box<dyn Simulator>,
+    store: Box<dyn LayoutStore>,
+    pressed: std::collections::HashSet<String>,
+    layout: Layout,
+    history: history::LayoutHistory,
+    focus: gpui::FocusHandle,
+    zoom: f32,
+    pan: (f32, f32),
+    selected: String,
+    leds: std::collections::HashMap<String, bool>,
+    displays: std::collections::HashMap<String, Vec<u8>>,
+    status: String,
+    serial: Vec<String>,
+    serial_scroll: gpui::ScrollHandle,
+}
+impl Studio {
+    pub fn new(
+        cx: &mut Context<Self>,
+        simulator: Box<dyn Simulator>,
+        store: Box<dyn LayoutStore>,
+        firmware: std::path::PathBuf,
+        asset_root: std::path::PathBuf,
+    ) -> Self {
+        let (layout, saved_firmware, serial) = match store.load() {
+            Ok(project) => (
+                project.layout,
+                project.firmware,
+                vec!["Opened circuit.json".into()],
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (Layout::default(), None, vec![])
+            }
+            Err(error) => (
+                Layout::default(),
+                None,
+                vec![format!("Could not open circuit.json: {error}")],
+            ),
+        };
+        Self {
+            asset_root,
+            sensors: Default::default(),
+            generation: 0,
+            wire_menu: None,
+            pending_pin: None,
+            default_firmware: firmware.clone(),
+            firmware: saved_firmware.unwrap_or(firmware),
+            drag: None,
+            pan_pointer: None,
+            simulator,
+            store,
+            layout,
+            history: history::LayoutHistory::default(),
+            focus: cx.focus_handle(),
+            pressed: Default::default(),
+            zoom: 1.,
+            pan: (0., 0.),
+            selected: "board".into(),
+            leds: Default::default(),
+            displays: Default::default(),
+            status: "Ready".into(),
+            serial,
+            serial_scroll: gpui::ScrollHandle::new(),
+        }
+    }
+    pub fn focus(&self, window: &mut gpui::Window) {
+        self.focus.focus(window);
+    }
+    fn click_pin(&mut self, pin: crate::domain::PinRef, cx: &mut Context<Self>) {
+        self.drag = None;
+        let Some(from) = self.pending_pin.take() else {
+            self.pending_pin = Some(pin);
+            cx.notify();
+            return;
+        };
+        let mut candidate = self.layout.clone();
+        candidate
+            .connections
+            .push(crate::domain::Connection { from, to: pin });
+        match candidate.wiring() {
+            Ok(_) => {
+                self.stop(cx);
+                self.history.record(&self.layout);
+                self.layout = candidate;
+            }
+            Err(error) => self.serial.push(format!("Connection rejected: {error}")),
+        }
+        cx.notify();
+    }
+    fn remove_wire(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.wire_menu = None;
+        if index >= self.layout.connections.len() {
+            return;
+        }
+        self.stop(cx);
+        self.pending_pin = None;
+        self.history.record(&self.layout);
+        self.layout.connections.remove(index);
+        cx.notify();
+    }
+    fn begin_drag(
+        &mut self,
+        component: String,
+        pointer: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected = component;
+        self.drag = Some(ComponentDrag {
+            pointer,
+            recorded: false,
+        });
+        cx.notify();
+    }
+    fn move_pointer(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button == Some(gpui::MouseButton::Middle) {
+            if let Some(previous) = self.pan_pointer {
+                self.pan_pointer = Some(event.position);
+                self.pan.0 += f32::from(event.position.x - previous.x);
+                self.pan.1 += f32::from(event.position.y - previous.y);
+                cx.notify();
+            }
+        } else {
+            self.pan_pointer = None;
+        }
+        self.drag_component(event, cx);
+    }
+    fn drag_component(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let dx: f32 = (event.position.x - drag.pointer.x).into();
+        let dy: f32 = (event.position.y - drag.pointer.y).into();
+        if dx == 0. && dy == 0. {
+            return;
+        }
+        if !drag.recorded {
+            self.history.record(&self.layout);
+            drag.recorded = true;
+        }
+        drag.pointer = event.position;
+        let position = self.layout.position_mut(&self.selected);
+        position.0 += dx / self.zoom;
+        position.1 += dy / self.zoom;
+        cx.notify();
+    }
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        self.wire_menu = None;
+        self.stop(cx);
+        self.pending_pin = None;
+        self.history.undo(&mut self.layout);
+        self.selected = "board".into();
+        self.drag = None;
+        cx.notify();
+    }
+    fn redo(&mut self, cx: &mut Context<Self>) {
+        self.wire_menu = None;
+        self.stop(cx);
+        self.pending_pin = None;
+        self.history.redo(&mut self.layout);
+        self.selected = "board".into();
+        self.drag = None;
+        cx.notify();
+    }
+    fn move_selection(&mut self, direction: &str, step: f32, cx: &mut Context<Self>) {
+        let delta = match direction {
+            "left" => (-step, 0.),
+            "right" => (step, 0.),
+            "up" => (0., -step),
+            "down" => (0., step),
+            _ => return,
+        };
+        self.history.record(&self.layout);
+        let position = self.layout.position_mut(&self.selected);
+        position.0 += delta.0;
+        position.1 += delta.1;
+        cx.notify();
+    }
+    fn toggle_button(&mut self, id: &str, cx: &mut Context<Self>) {
+        let pressed = !self.pressed.contains(id);
+        match self.simulator.set_button(id, pressed) {
+            Ok(()) => {
+                if pressed {
+                    self.pressed.insert(id.into());
+                } else {
+                    self.pressed.remove(id);
+                }
+            }
+            Err(e) => self.serial.push(e.to_string()),
+        }
+        cx.notify();
+    }
+    fn adjust_sensor(&mut self, id: &str, temperature: f32, humidity: f32, cx: &mut Context<Self>) {
+        let mut reading = self.sensors.get(id).copied().unwrap_or_default();
+        reading.temperature = (reading.temperature + temperature).clamp(-45., 130.);
+        reading.humidity = (reading.humidity + humidity).clamp(0., 100.);
+        match self.simulator.set_sensor(id, reading) {
+            Ok(()) => {
+                self.sensors.insert(id.into(), reading);
+            }
+            Err(e) => self.serial.push(e.to_string()),
+        }
+        cx.notify();
+    }
+    fn add_part(&mut self, kind: crate::domain::PartKind, cx: &mut Context<Self>) {
+        self.stop(cx);
+        self.history.record(&self.layout);
+        let prefix = match kind {
+            crate::domain::PartKind::Led => "led",
+            crate::domain::PartKind::Resistor => "resistor",
+            crate::domain::PartKind::Oled => "oled",
+            crate::domain::PartKind::Sht31 => "sensor",
+            _ => "button",
+        };
+        let mut number = 1;
+        while self
+            .layout
+            .components
+            .iter()
+            .any(|p| p.id == format!("{prefix}{number}"))
+        {
+            number += 1;
+        }
+        let id = format!("{prefix}{number}");
+        self.layout.components.push(crate::domain::Component {
+            id: id.clone(),
+            kind,
+            position: (
+                (430. - self.pan.0) / self.zoom,
+                (120. - self.pan.1) / self.zoom,
+            ),
+        });
+        self.selected = id;
+        cx.notify();
+    }
+    fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        if self.selected == "board" {
+            return;
+        }
+        self.stop(cx);
+        self.history.record(&self.layout);
+        self.layout.components.retain(|p| p.id != self.selected);
+        self.layout
+            .connections
+            .retain(|w| w.from.component != self.selected && w.to.component != self.selected);
+        self.selected = "board".into();
+        self.pending_pin = None;
+        self.wire_menu = None;
+        self.drag = None;
+        cx.notify();
+    }
+    fn save_layout(&mut self, cx: &mut Context<Self>) {
+        let message = match self.store.save(&Project {
+            layout: self.layout.clone(),
+            firmware: Some(self.firmware.clone()),
+        }) {
+            Ok(()) => "Saved circuit.json".into(),
+            Err(e) => format!("Save failed: {e}"),
+        };
+        self.serial.push(message);
+        cx.notify();
+    }
+    fn open_layout(&mut self, cx: &mut Context<Self>) {
+        self.wire_menu = None;
+        match self.store.load() {
+            Ok(project) => {
+                let firmware = project
+                    .firmware
+                    .unwrap_or_else(|| self.default_firmware.clone());
+                if self.firmware != firmware {
+                    self.stop(cx);
+                    self.firmware = firmware;
+                }
+                self.history.record(&self.layout);
+                self.layout = project.layout;
+                self.selected = "board".into();
+                self.drag = None;
+                self.serial.push("Opened circuit.json".into());
+            }
+            Err(e) => self.serial.push(format!("Open failed: {e}")),
+        }
+        cx.notify();
+    }
+    fn choose_firmware(&mut self, cx: &mut Context<Self>) {
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select merged ESP32-C6 flash image (.bin)".into()),
+        });
+        cx.spawn(async move |view, cx| {
+            let result = picker.await;
+            let _ = view.update(cx, |v, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            if path.extension().and_then(|s| s.to_str()) != Some("bin") {
+                                v.serial.push("Select a merged .bin flash image".into());
+                            } else {
+                                v.stop(cx);
+                                v.firmware = path;
+                                v.serial
+                                    .push(format!("Selected firmware: {}", v.firmware.display()));
+                            }
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(e)) => v.serial.push(format!("File picker failed: {e}")),
+                    Err(e) => v.serial.push(format!("File picker closed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn run(&mut self, cx: &mut Context<Self>) {
+        if self.simulator.is_running() {
+            return;
+        }
+        let wiring = match self.layout.wiring() {
+            Ok(wiring) => wiring,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        self.leds.clear();
+        self.displays.clear();
+        let rx = match self.simulator.start(&self.firmware, wiring) {
+            Ok(rx) => rx,
+            Err(e) => {
+                self.status = e.to_string();
+                cx.notify();
+                return;
+            }
+        };
+        self.status = "Starting…".into();
+        cx.notify();
+        let generation = self.generation;
+        cx.spawn(async move |view, cx| {
+            while let Ok(event) = rx.recv().await {
+                let led = event.led;
+                let line = event.serial;
+                let display = event.display;
+                if view
+                    .update(cx, |v, cx| {
+                        if v.generation != generation {
+                            return;
+                        }
+                        if let Some((id, frame)) = display {
+                            v.displays.insert(id, frame);
+                            v.status = "Running · ESP32-C6".into();
+                        }
+                        if let Some((id, on)) = led {
+                            v.leds.insert(id, on);
+                            v.status = "Running · ESP32-C6".into();
+                        }
+                        if !line.is_empty() {
+                            // Offsets are negative when scrolling down. Capture the old
+                            // bottom before the new line changes the content height.
+                            let follow = v.serial_scroll.offset().y
+                                + v.serial_scroll.max_offset().height
+                                <= gpui::px(2.);
+                            v.serial.push(line);
+                            if v.serial.len() > 500 {
+                                v.serial.remove(0);
+                            }
+                            if follow {
+                                v.serial_scroll.scroll_to_bottom();
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.simulator.stop();
+        self.pressed.clear();
+        self.leds.clear();
+        self.displays.clear();
+        self.status = "Stopped".into();
+        cx.notify();
+    }
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.stop(cx);
+        self.run(cx);
+    }
+}

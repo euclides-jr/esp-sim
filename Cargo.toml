@@ -1,0 +1,14 @@
+[package]
+name = "esp-sim"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-channel = "2"
+gpui = { version = "0.2.2", default-features = false, features = ["wayland"] }
+
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
+

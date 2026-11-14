@@ -1,0 +1,185 @@
+{
+  "version": 2,
+  "components": [
+    {
+      "id": "board",
+      "kind": "esp32c6",
+      "position": [
+        160,
+        40
+      ]
+    },
+    {
+      "id": "oled",
+      "kind": "ssd1306",
+      "position": [
+        500,
+        40
+      ]
+    },
+    {
+      "id": "sensor",
+      "kind": "sht31",
+      "position": [
+        500,
+        280
+      ]
+    },
+    {
+      "id": "led",
+      "kind": "led",
+      "position": [
+        340,
+        500
+      ]
+    },
+    {
+      "id": "resistor",
+      "kind": "resistor",
+      "position": [
+        150,
+        520
+      ]
+    },
+    {
+      "id": "button",
+      "kind": "button",
+      "position": [
+        500,
+        500
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO2"
+      },
+      "to": {
+        "component": "resistor",
+        "pin": "1"
+      }
+    },
+    {
+      "from": {
+        "component": "resistor",
+        "pin": "2"
+      },
+      "to": {
+        "component": "led",
+        "pin": "A"
+      }
+    },
+    {
+      "from": {
+        "component": "led",
+        "pin": "C"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO3"
+      },
+      "to": {
+        "component": "button",
+        "pin": "A"
+      }
+    },
+    {
+      "from": {
+        "component": "button",
+        "pin": "B"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "oled",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "oled",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "oled",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO22"
+      }
+    },
+    {
+      "from": {
+        "component": "oled",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO23"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO22"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO23"
+      }
+    }
+  ]
+}

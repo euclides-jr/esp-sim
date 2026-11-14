@@ -1,0 +1,485 @@
+#[path = "domain/sht31.rs"]
+pub mod sht31;
+#[path = "domain/ssd1306.rs"]
+pub mod ssd1306;
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    Board,
+    Led,
+    Button,
+    Resistor,
+    Oled,
+    Sht31,
+}
+impl PartKind {
+    pub fn pins(self) -> &'static [&'static str] {
+        match self {
+            Self::Board => &[
+                "GPIO0", "GPIO1", "GPIO2", "GPIO21", "GPIO22", "GPIO23", "GPIO16", "GPIO17",
+                "GPIO19", "GPIO20", "GPIO18", "GND", "3V3", "GPIO3",
+            ],
+            Self::Led => &["A", "C"],
+            Self::Button => &["A", "B"],
+            Self::Resistor => &["1", "2"],
+            Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Component {
+    pub id: String,
+    pub kind: PartKind,
+    pub position: (f32, f32),
+}
+#[derive(Clone)]
+pub struct PinRef {
+    pub component: String,
+    pub pin: String,
+}
+#[derive(Clone)]
+pub struct Connection {
+    pub from: PinRef,
+    pub to: PinRef,
+}
+#[derive(Clone)]
+pub struct Layout {
+    pub components: Vec<Component>,
+    pub connections: Vec<Connection>,
+}
+impl Default for Layout {
+    fn default() -> Self {
+        let components = [
+            ("board", PartKind::Board, (80., 100.)),
+            ("led", PartKind::Led, (500., 180.)),
+            ("button", PartKind::Button, (500., 360.)),
+        ]
+        .into_iter()
+        .map(|(id, kind, position)| Component {
+            id: id.into(),
+            kind,
+            position,
+        })
+        .collect();
+        let connections = [
+            ("board", "GPIO2", "led", "A"),
+            ("led", "C", "board", "GND"),
+            ("board", "GPIO3", "button", "A"),
+            ("button", "B", "board", "GND"),
+        ]
+        .into_iter()
+        .map(|(a, b, c, d)| Connection {
+            from: PinRef {
+                component: a.into(),
+                pin: b.into(),
+            },
+            to: PinRef {
+                component: c.into(),
+                pin: d.into(),
+            },
+        })
+        .collect();
+        Self {
+            components,
+            connections,
+        }
+    }
+}
+impl Layout {
+    pub fn position_mut(&mut self, id: &str) -> &mut (f32, f32) {
+        &mut self
+            .components
+            .iter_mut()
+            .find(|p| p.id == id)
+            .expect("validated demo component")
+            .position
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for part in &self.components {
+            if part.id.is_empty() || !ids.insert(&part.id) {
+                return Err("Component IDs must be nonempty and unique".into());
+            }
+            if !part.position.0.is_finite() || !part.position.1.is_finite() {
+                return Err(format!("Invalid position for {}", part.id));
+            }
+        }
+        if self
+            .components
+            .iter()
+            .filter(|p| p.kind == PartKind::Board)
+            .count()
+            != 1
+            || !self
+                .components
+                .iter()
+                .any(|p| p.id == "board" && p.kind == PartKind::Board)
+        {
+            return Err("Exactly one board instance named board is required".into());
+        }
+        let mut wires = HashSet::new();
+        for connection in &self.connections {
+            let mut ends = Vec::new();
+            for pin in [&connection.from, &connection.to] {
+                let part = self
+                    .components
+                    .iter()
+                    .find(|p| p.id == pin.component)
+                    .ok_or_else(|| format!("Unknown component {}", pin.component))?;
+                if !part.kind.pins().contains(&pin.pin.as_str()) {
+                    return Err(format!("Unknown pin {}.{}", part.id, pin.pin));
+                }
+                ends.push((&pin.component, &pin.pin));
+            }
+            if ends[0] == ends[1] {
+                return Err("A wire must connect different pins".into());
+            }
+            ends.sort();
+            if !wires.insert(ends) {
+                return Err("Duplicate connection".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// GPIO routing for the currently supported LED and active-low push button.
+#[derive(Clone, Default)]
+pub struct DisplayRoute {
+    pub id: String,
+    pub scl: u8,
+    pub sda: u8,
+}
+#[derive(Clone, Default)]
+pub struct Wiring {
+    pub displays: Vec<DisplayRoute>,
+    pub sensors: Vec<DisplayRoute>,
+    pub leds: Vec<(String, u8)>,
+    pub buttons: Vec<(String, u8)>,
+}
+impl Layout {
+    fn connected_pins(
+        &self,
+        start: (&str, &str),
+        through_resistors: bool,
+    ) -> HashSet<(String, String)> {
+        let mut net = HashSet::from([(start.0.to_owned(), start.1.to_owned())]);
+        loop {
+            let before = net.len();
+            for wire in &self.connections {
+                let a = (wire.from.component.clone(), wire.from.pin.clone());
+                let b = (wire.to.component.clone(), wire.to.pin.clone());
+                if net.contains(&a) {
+                    net.insert(b.clone());
+                }
+                if net.contains(&b) {
+                    net.insert(a);
+                }
+            }
+            if through_resistors {
+                for resistor in self
+                    .components
+                    .iter()
+                    .filter(|p| p.kind == PartKind::Resistor)
+                {
+                    let a = (resistor.id.clone(), "1".into());
+                    let b = (resistor.id.clone(), "2".into());
+                    if net.contains(&a) {
+                        net.insert(b.clone());
+                    }
+                    if net.contains(&b) {
+                        net.insert(a);
+                    }
+                }
+            }
+            if before == net.len() {
+                return net;
+            }
+        }
+    }
+    pub fn wiring(&self) -> Result<Wiring, String> {
+        self.validate()?;
+        for part in &self.components {
+            for pin in part.kind.pins() {
+                let net = self.connected_pins((&part.id, pin), false);
+                let board_pins: Vec<_> = net
+                    .iter()
+                    .filter(|(id, _)| {
+                        self.components
+                            .iter()
+                            .any(|c| c.id == *id && c.kind == PartKind::Board)
+                    })
+                    .collect();
+                if board_pins.len() > 1 {
+                    return Err(
+                        "A wire net connects multiple board pins; remove the short circuit".into(),
+                    );
+                }
+            }
+        }
+        for part in &self.components {
+            for pin in part.kind.pins() {
+                let net = self.connected_pins((&part.id, pin), true);
+                if net.iter().filter(|(id, _)| id == "board").count() > 1 {
+                    return Err("Resistors between board pins require analog solving; only series LED/button resistors are supported".into());
+                }
+            }
+        }
+        let gpio = |id: &str, pin: &str| {
+            self.connected_pins((id, pin), true)
+                .into_iter()
+                .find_map(|(id, pin)| {
+                    if id == "board" {
+                        pin.strip_prefix("GPIO").and_then(|n| n.parse::<u8>().ok())
+                    } else {
+                        None
+                    }
+                })
+        };
+        let grounded = |id: &str, pin: &str| {
+            self.connected_pins((id, pin), true)
+                .contains(&("board".into(), "GND".into()))
+        };
+        let mut wiring = Wiring::default();
+        for part in &self.components {
+            match part.kind {
+                PartKind::Led if grounded(&part.id, "C") => {
+                    if let Some(pin) = gpio(&part.id, "A") {
+                        wiring.leds.push((part.id.clone(), pin));
+                    }
+                }
+                PartKind::Button if grounded(&part.id, "B") => {
+                    if let Some(pin) = gpio(&part.id, "A") {
+                        wiring.buttons.push((part.id.clone(), pin));
+                    }
+                }
+                PartKind::Oled
+                    if grounded(&part.id, "GND")
+                        && self
+                            .connected_pins((&part.id, "VCC"), false)
+                            .contains(&("board".into(), "3V3".into())) =>
+                {
+                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
+                        if scl == sda {
+                            return Err("OLED SCL and SDA must use different GPIOs".into());
+                        }
+                        if !wiring.displays.is_empty() {
+                            return Err(
+                                "Only one OLED at address 0x3C is currently supported".into()
+                            );
+                        }
+                        wiring.displays.push(DisplayRoute {
+                            id: part.id.clone(),
+                            scl,
+                            sda,
+                        });
+                    }
+                }
+                PartKind::Sht31
+                    if grounded(&part.id, "GND")
+                        && self
+                            .connected_pins((&part.id, "VCC"), false)
+                            .contains(&("board".into(), "3V3".into())) =>
+                {
+                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
+                        if scl == sda {
+                            return Err("SHT31 SCL and SDA must use different GPIOs".into());
+                        }
+                        if !wiring.sensors.is_empty() {
+                            return Err(
+                                "Only one SHT31 at address 0x44 is currently supported".into()
+                            );
+                        }
+                        wiring.sensors.push(DisplayRoute {
+                            id: part.id.clone(),
+                            scl,
+                            sda,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(wiring)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sensor_and_display_share_i2c_pads_at_different_addresses() {
+        let mut layout = Layout::default();
+        for (id, kind) in [("oled", PartKind::Oled), ("sensor", PartKind::Sht31)] {
+            layout.components.push(Component {
+                id: id.into(),
+                kind,
+                position: (0., 0.),
+            });
+            for (pin, board_pin) in [
+                ("VCC", "3V3"),
+                ("GND", "GND"),
+                ("SDA", "GPIO22"),
+                ("SCL", "GPIO23"),
+            ] {
+                layout.connections.push(Connection {
+                    from: PinRef {
+                        component: id.into(),
+                        pin: pin.into(),
+                    },
+                    to: PinRef {
+                        component: "board".into(),
+                        pin: board_pin.into(),
+                    },
+                });
+            }
+        }
+        let wiring = layout.wiring().unwrap();
+        assert_eq!(wiring.displays.len(), 1);
+        assert_eq!(wiring.sensors.len(), 1);
+        assert_eq!(wiring.sensors[0].sda, 22);
+        assert_eq!(wiring.sensors[0].scl, 23);
+    }
+    #[test]
+    fn series_resistor_preserves_led_routing() {
+        let mut layout = Layout::default();
+        layout.components.push(Component {
+            id: "r1".into(),
+            kind: PartKind::Resistor,
+            position: (300., 200.),
+        });
+        let wire = layout
+            .connections
+            .iter_mut()
+            .find(|w| w.to.component == "led" && w.to.pin == "A")
+            .unwrap();
+        wire.to = PinRef {
+            component: "r1".into(),
+            pin: "1".into(),
+        };
+        layout.connections.push(Connection {
+            from: PinRef {
+                component: "r1".into(),
+                pin: "2".into(),
+            },
+            to: PinRef {
+                component: "led".into(),
+                pin: "A".into(),
+            },
+        });
+        assert_eq!(layout.wiring().unwrap().leds, vec![("led".into(), 2)]);
+        layout.connections.pop();
+        assert!(layout.wiring().unwrap().leds.is_empty());
+    }
+    #[test]
+    fn resistive_path_between_board_pins_requires_analog_solver() {
+        let mut layout = Layout::default();
+        layout.components.push(Component {
+            id: "r1".into(),
+            kind: PartKind::Resistor,
+            position: (0., 0.),
+        });
+        for (pin, board_pin) in [("1", "GPIO2"), ("2", "GND")] {
+            layout.connections.push(Connection {
+                from: PinRef {
+                    component: "r1".into(),
+                    pin: pin.into(),
+                },
+                to: PinRef {
+                    component: "board".into(),
+                    pin: board_pin.into(),
+                },
+            });
+        }
+        assert!(layout.validate().is_ok());
+        assert!(layout.wiring().err().unwrap().contains("analog"));
+    }
+    #[test]
+    fn additional_header_gpio_routes_to_the_emulator() {
+        let mut layout = Layout::default();
+        for wire in &mut layout.connections {
+            for endpoint in [&mut wire.from, &mut wire.to] {
+                if endpoint.component == "board" && endpoint.pin == "GPIO2" {
+                    endpoint.pin = "GPIO23".into();
+                }
+            }
+        }
+        assert_eq!(layout.wiring().unwrap().leds, vec![("led".into(), 23)]);
+    }
+    #[test]
+    fn multiple_leds_can_watch_the_same_gpio() {
+        let mut layout = Layout::default();
+        layout.components.push(Component {
+            id: "led1".into(),
+            kind: PartKind::Led,
+            position: (600., 200.),
+        });
+        for (pin, board_pin) in [("A", "GPIO2"), ("C", "GND")] {
+            layout.connections.push(Connection {
+                from: PinRef {
+                    component: "led1".into(),
+                    pin: pin.into(),
+                },
+                to: PinRef {
+                    component: "board".into(),
+                    pin: board_pin.into(),
+                },
+            });
+        }
+        assert_eq!(
+            layout.wiring().unwrap().leds,
+            vec![("led".into(), 2), ("led1".into(), 2)]
+        );
+    }
+    #[test]
+    fn board_only_is_a_valid_disconnected_project() {
+        let mut layout = Layout::default();
+        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout.connections.clear();
+        let wiring = layout.wiring().unwrap();
+        assert!(wiring.leds.is_empty());
+        assert!(wiring.buttons.is_empty());
+    }
+    #[test]
+    fn routing_follows_saved_board_connections() {
+        let mut layout = Layout::default();
+        for wire in &mut layout.connections {
+            for endpoint in [&mut wire.from, &mut wire.to] {
+                if endpoint.component == "board" {
+                    endpoint.pin = match endpoint.pin.as_str() {
+                        "GPIO2" => "GPIO3".into(),
+                        "GPIO3" => "GPIO2".into(),
+                        _ => endpoint.pin.clone(),
+                    };
+                }
+            }
+        }
+        let wiring = layout.wiring().unwrap();
+        assert_eq!(wiring.leds, vec![("led".into(), 3)]);
+        assert_eq!(wiring.buttons, vec![("button".into(), 2)]);
+    }
+    #[test]
+    fn missing_ground_disables_led() {
+        let mut layout = Layout::default();
+        layout
+            .connections
+            .retain(|w| !(w.from.component == "led" && w.from.pin == "C"));
+        assert!(layout.wiring().unwrap().leds.is_empty());
+    }
+    #[test]
+    fn wire_shorting_gpio_to_ground_is_rejected() {
+        let mut layout = Layout::default();
+        layout.connections.push(Connection {
+            from: PinRef {
+                component: "board".into(),
+                pin: "GPIO2".into(),
+            },
+            to: PinRef {
+                component: "board".into(),
+                pin: "GND".into(),
+            },
+        });
+        assert!(layout.wiring().is_err());
+    }
+}

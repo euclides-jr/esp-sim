@@ -1,0 +1,26 @@
+# Cargo output, including standalone firmware examples and vendored crates.
+target/
+
+# Generated Linux bundles.
+/dist/
+
+# Machine-local linker compatibility symlinks.
+/native-libs/
+
+# Working project state. The versioned starter is packaging/demo-circuit.json.
+/circuit.json
+
+# Cargo registry cache markers copied with vendored dependencies.
+/vendor/**/.cargo-ok
+/vendor/**/.cargo_vcs_info.json
+
+# Python asset-generation caches.
+__pycache__/
+*.py[cod]
+
+# Local logs and editor/OS scratch files.
+*.log
+*.swp
+*.swo
+*~
+.DS_Store

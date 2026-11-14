@@ -1,0 +1,203 @@
+# ESP Simulator for Desktop — Project Plan
+
+## Goal
+
+Build a native desktop circuit simulator for ESP32 firmware, with a visual editing experience inspired by Wokwi and Velxio. Use Rust and GPUI for the app, and Espressif's `esp-emu` as the firmware execution backend. The first demo target is **ESP32-C6**.
+
+## Product shape
+
+The main window has a component catalog on the left, circuit canvas in the center, and properties panel on the right. A bottom panel hosts serial output, diagnostics, and later signal traces. The toolbar provides firmware selection and run, stop, and reset controls.
+
+The canvas supports pan, zoom, selection, rotation, pin labels, and wiring. Components have visual artwork and pin anchors, while their electrical behavior is implemented by separate simulation models. Dynamic visuals include LED glow, button state, and display frames.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[GPUI app] --> Project[Project document]
+    Project --> Runtime[Simulation coordinator]
+    Runtime <--> Backend[esp-emu adapter]
+    Runtime <--> Parts[Peripheral models]
+    Runtime --> Views[LED state, display frames, serial]
+    Views --> UI
+```
+
+Start with modules in one Cargo crate and split into workspace crates as interfaces stabilize:
+
+- `app`: GPUI window, panels, commands, and persistence.
+- `canvas`: drawing, coordinates, hit testing, and wire interactions.
+- `project`: versioned document format, components, wires, and firmware paths.
+- `catalog`: part metadata, artwork, pins, and configurable properties.
+- `simulation`: nets, event scheduling, and peripheral models.
+- `backend`: `esp-emu` process lifecycle and protocol adapter.
+
+Keep simulation work off the UI thread. Use timestamped events and virtual time; publish snapshots to the UI at display refresh rates. Model digital nets as high, low, floating, or conflicting. Begin with digital behavior and clear simplifications for LEDs and resistors; consider analog solving later.
+
+## Assets and licensing
+
+Use [Wokwi Elements](https://github.com/wokwi/wokwi-elements) as the first artwork source. It is MIT licensed and provides presentation rather than simulation behavior. Adapt its SVGs for native rendering; its web components are not directly GPUI widgets.
+
+Use [Fritzing Parts](https://github.com/fritzing/fritzing-parts) as a secondary source for SVG artwork and part metadata. Review the applicable license for each asset before importing it.
+
+Track each imported asset's upstream URL, revision, license, attribution, and modifications. Keep artwork, pin geometry, and simulation model identifiers distinct. Avoid copying Velxio application code without accounting for its AGPLv3 or commercial licensing terms.
+
+## Milestones
+
+### 1. Backend feasibility spike
+
+Use **ESP32-C6** firmware as the demo target. Initial documentation review indicates that the backend has the required integration points:
+
+- Run a merged ESP-IDF flash image with `esp-emu --chip esp32c6 --firmware <image>`.
+- `--cosim-tcp` exposes a framed protobuf protocol for host devices to watch GPIO transitions, drive pins, and participate in bus transactions. Bind to loopback for the desktop app.
+- `--control-tcp` supports reset and virtual-part interaction; UART console output is available from the process, and UART input can be injected.
+- Virtual parts can be provided as sandboxed WASM or implemented by the desktop app over co-simulation. The latter is the likely MVP route so UI component models remain native.
+- GPIO, UART, I²C, SPI, ADC, PWM-related peripherals are listed for C6. The emulator also has example I²C/SPI parts, though the bundled board examples are not a substitute for proving our C6 workflow.
+
+**Completed experiment:** build the small esp-hal C6 firmware sample in `examples/c6-gpio-demo`, which toggles one GPIO, reads a button GPIO, and prints state changes on UART0. Run it under `esp-emu`; connect the Rust co-simulation probe that observes the LED pin and drives/releases the button pin. Verify reset and serial capture. Save the exact emulator command, pin mapping, protocol messages, and logs here before starting the GPUI canvas.
+
+The integration boundary should be a backend process adapter plus a co-simulation client: firmware image and chip config in; process status, console bytes, pin events, and device input commands out. Use the repository's `proto/esp_cosim.proto` and framing implementation as the source of truth rather than hand-maintaining message definitions. Keep the TCP listener on loopback.
+
+Feasibility is verified with esp-emu 1.0.0-rc2 and esp-hal 1.2.2. The Rust sample builds with esp-generate's project structure and is packaged by espflash. Force esp-println to UART for visible serial output.
+
+### 2. GPUI canvas prototype
+
+Create the app shell and canvas. Load one ESP32-C6 board asset and an LED; implement pan, zoom, selection, pin hit testing, and wires.
+
+### 3. First working circuit
+
+Load C6 firmware, run it through the backend, and show a wired external LED blinking. Display serial output and support stop and reset.
+
+### 4. Project editing
+
+Add save/load, component properties, undo/redo, connection validation, and clear error messages.
+
+### 5. Peripheral expansion
+
+Add a button and resistor, followed by an SSD1306 OLED and an I²C sensor when supported by the backend interface.
+
+### 6. Desktop packaging
+
+First package and document the app for Linux. Validate backend availability and GPUI behavior separately for each additional desktop OS.
+
+## MVP acceptance criteria
+
+A user can open a saved ESP32-C6 circuit, load firmware, watch a wired LED blink, press a simulated button that the firmware reads, inspect serial output, and save and reopen the project.
+
+## Backend references
+
+- [esp-emu README](https://github.com/espressif/esp-emulator): supported chips, CLI, peripheral coverage, and release platforms. Current listed native release targets include Linux x86_64/ARM64 and macOS Apple Silicon; Windows packaging remains an open platform question.
+- [Virtual parts guide](https://github.com/espressif/esp-emulator/blob/main/docs/guides/PARTS.md): component models, board JSON, input commands, and example parts.
+- [Host interfaces guide](https://github.com/espressif/esp-emulator/blob/main/docs/guides/HOST-INTERFACES.md): UART/control channels and the co-simulation TCP protocol.
+- [Protocol definition](https://github.com/espressif/esp-emulator/tree/main/proto): protobuf schema used by the co-simulation adapter.
+
+## Verified C6 backend spike
+
+Validated with esp-emu 1.0.0-rc2 and esp-hal 1.2.2: firmware boots, UART prints `C6_DEMO_READY`, the Rust TCP probe observes GPIO2 toggles, and scheduled GPIO3 inputs produce `BUTTON:pressed` and `BUTTON:released`. Force `esp-println` to UART; its automatic transport otherwise hides app output in this setup. Build from the example directory so Cargo loads its target configuration.
+
+```sh
+cd examples/c6-gpio-demo
+cargo build --release
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-gpio-demo target/c6-gpio-demo.bin
+esp-emu --chip esp32c6 --firmware target/c6-gpio-demo.bin --cosim-tcp 127.0.0.1:5590
+```
+
+In another terminal at the repository root, run `cargo run --bin cosim_probe`.
+
+## Implementation status
+
+- Milestones 1 and 3: working C6 desktop demo; user-confirmed firmware execution, blinking LED, button input, serial output, and emulator controls.
+- Milestone 2: artwork, pin anchors, mouse dragging, pan/zoom, instance-based component rendering, and interactive wiring work. Wire removal uses a context menu.
+- Milestone 4: save/load, automatic startup loading, firmware persistence, undo/redo work. Schema v2 now stores component instances with IDs, kinds, positions, and explicit pin connections. Version 1 layouts migrate on load. Validation rejects invalid component references, pin names, duplicate IDs/wires, self-connections, and non-finite positions.
+- Milestone 5: multiple LEDs/buttons, series resistors, SSD1306 OLED, and SHT31 sensor implemented. Peripheral behavior remains deliberately scoped as documented below.
+- Milestone 6: Linux preview packaging implemented. An aarch64 debug tarball was built and launched from a relocated directory on Wayland; other architectures, distributions, and OSes remain unverified.
+
+### Current generalization boundary
+
+Saved connections now drive displayed wires and LED/button runtime GPIO routing. Nets are traced through pin connections; missing GPIO/ground disables a part, and shorted board pins prevent Run. The GPIO selected by a circuit still has to match what firmware configures. Changes take effect when starting/resetting simulation.
+
+The presentation now renders the component collection through kind-specific artwork views, with instance IDs for selection and movement. Validation requires one board instance named `board`; LEDs and buttons can be created and removed. Multiple LED/button instances, generic component rendering, and interactive wiring work; a broader digital/electrical net model remains. All eleven XIAO digital header GPIOs plus GND and 3V3 are now available. D3 correctly maps to GPIO21. GPIO3 remains a separately labeled internal chip terminal for compatibility with the original demo.
+
+Pin hit testing and interactive wire creation/removal are implemented: select two pins to connect or right-click a wire and choose Remove wire. Edits are validated and undoable; simulation stops before applying changes. Multiple LED/button instances now have independent IDs, routing, and state. The catalog adds unwired LEDs/buttons; Remove selected part removes the part and its connections, with undo/redo. LED fan-out is supported and buttons sharing a GPIO combine their pressed state. A fixed 220-ohm series resistor is implemented with Wokwi artwork and persistent pin connections. Digital routing traces series resistors without calculating voltage/current or brightness; resistive networks joining board pins are explicitly rejected as requiring an analog solver. OLED and sensor I2C co-simulation are implemented; the next priorities are reliability, broader multi-component support, catalog expansion, and chip bring-up below.
+
+## SSD1306 OLED integration
+
+Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22/D4 and SCL to GPIO23/D5. Restart simulation with the rebuilt bundled demo firmware. It sends a static mountain-and-sun image while continuing the LED/button loop. The display supports SSD1306 display power, inverse mode, address windows, page addressing, horizontal and vertical writes. Scrolling, orientation remap, and readback are not implemented. One display at fixed address 0x3C is supported. The canvas module outline is a native GPUI visualization.
+
+The firmware fixture uses a named `esp-emu-rc2` Cargo feature, enabled by default for this simulator example. RC2 delivers I2C transactions but leaves SR.RESP_REC clear. A vendored esp-hal 1.2.2 patch skips only that post-completion status check when the feature is enabled, allowing reads to reach the RX FIFO. NACK, arbitration, and timeout checks remain active. For hardware, build with `--no-default-features`. See `vendor/esp-hal/ESP-SIM-PATCH.md`. The application adapter sends normal protocol ACK/data replies. The previous fixture-level suppression of write errors has been removed.
+
+
+End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the bundled firmware, registers a display on GPIO22/23, and requires nonblank framebuffer updates, an exact match to the embedded image, and the firmware's OLED frame marker within six seconds. Stop any other simulation first because the adapter currently uses localhost port 5590.
+
+## SHT31 sensor
+
+Add SHT31; wire VCC→3V3, GND→GND, SDA→GPIO22/D4 and SCL→GPIO23/D5. It can share these pins with the OLED because it uses address 0x44 (OLED: 0x3C). One connected sensor at this fixed address is supported. The model implements single-shot measurement commands, status read, reset/clear, and Sensirion CRC-8. Conversion is immediate; heating, alerts, and periodic mode are not simulated.
+
+Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Initial readings are 22.5°C and 45% RH. Readings are session controls; saved projects retain component placement and wires, but not adjusted environment values. The rebuilt demo prints temperature and humidity in hundredths on UART after verifying both CRCs.
+
+`cargo run --bin peripheral_probe` verifies OLED image bytes and that the real C6 firmware reads a 30°C/60% sample over the same I2C bus. `cargo run --bin oled_probe` remains an OLED-only check. Model reference: https://admin.sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf . Sensor module artwork is a native GPUI representation.
+
+## Linux packaging
+
+`scripts/package-linux.sh` builds an optimized app and firmware, then packages binaries, assets and attribution, firmware, a complete starter circuit, and `run.sh` into a Linux architecture-specific tarball. `--debug` makes a development bundle. esp-emu is an external runtime dependency, checked by the launcher. Resources resolve beside the installed binary (or via ESP_SIM_RESOURCE_DIR); presentation receives its asset path from the composition root.
+
+The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and never overwrites an existing circuit. ESP_SIM_PROJECT_DIR selects another directory. A relocated aarch64 debug archive was extracted under /tmp and started on Wayland; startup circuit copying, resources, and process startup were checked. Release-profile packaging and other systems still need verification. See README.md for prerequisites and commands.
+
+## Next development phase
+
+### 7. Reliability and release readiness — immediate priority
+
+- Handle emulator startup failure, early exit, crash, port conflicts, failed registration, dropped connections, and malformed protocol frames. Show actionable errors and a correct simulation state in the UI.
+- Make Run/Stop/Reset idempotent, cancel startup retries and workers on stop, close sockets, reap processes, and prevent stale events or GPIO claims from surviving a session change.
+- Replace the fixed TCP port with per-session connection allocation. Define reconnect behavior explicitly; do not resume with stale pin or peripheral state.
+- Bound event queues and serial retention; coalesce display updates so bus traffic cannot stall the UI or grow memory without limit.
+- Add automated project migration/round-trip, connection validation, multi-component routing, bus peripheral, and emulator lifecycle checks. Maintain focused end-to-end firmware probes.
+- Verify optimized Linux release packaging, relocated resource loading, fresh-profile startup, dependency checks, and existing-project preservation. Validate x86_64 and aarch64 builds separately and document tested distributions.
+- Track the RC2/esp-hal compatibility patch: pin the tested backend/toolchain, check newer versions, and remove the workaround when verified unnecessary.
+
+Acceptance: repeated run/stop/reset and failure scenarios leave no orphan processes or stale UI state; automated checks pass; an optimized bundle launches and runs the complete demo outside the source checkout on each claimed platform.
+
+### 8. Broader multi-component circuits
+
+Existing multiple LED/button support is the baseline, not the end of this milestone.
+
+- Verify multiple independently blinking LEDs on different GPIOs, LED fan-out, multiple buttons, shared GPIO inputs, and mixed LED/resistor/button/display/sensor projects.
+- Keep state, routing, edits, undo/redo, and persistence keyed by component instance ID. Removing or rewiring one part must not change another part's state unintentionally.
+- Support multiple I2C devices of the same type through configurable addresses where the real hardware supports them. Reject address collisions on the same bus; distinguish devices on separate buses using explicit bus/pad routing.
+- Persist meaningful component properties: LED color, resistor value, device address, display configuration, and sensor/environment defaults. Keep transient runtime state separate from project configuration.
+- Expand digital net rules for floating inputs, pull-ups/pull-downs, open-drain buses, and output contention. Identify unsupported analog circuits explicitly rather than silently treating them as ideal digital wiring.
+- Add stress projects and probes covering many instances and simultaneous GPIO/I2C activity, including reset and save/reopen behavior.
+
+Acceptance: several LEDs and other supported parts operate together from real firmware, retain independent properties after save/reopen, and produce clear diagnostics for unsupported or conflicting connections.
+
+### 9. Component catalog expansion
+
+- Replace the growing list of Add buttons with searchable categories, metadata, pin descriptions, editable defaults, and supported-chip/protocol information.
+- Prioritize RGB LEDs and common switches/inputs, then SSD1306 variants and additional I2C sensors. Add SPI displays, rotary encoders, PWM servos, and serial devices as their backend paths are proven.
+- For every new component, provide a behavior model, pin schema, property schema, artwork/anchors, attribution/license record, sample circuit, and a firmware-driven verification case.
+- Keep presentation assets independent from simulation behavior. Prefer reusable open-source artwork with recorded revisions and licenses; use native visuals when appropriate.
+- Show supported operations and limitations in component documentation. Do not advertise a catalog entry as functional merely because artwork exists.
+
+Acceptance: new parts are registered through a consistent catalog/model interface, can be placed and wired without special cases in the main view, and have verified behavior with firmware.
+
+### 10. Additional chips: ESP32-S3, ESP32-S31, ESP32-P4
+
+Retain ESP32-C6 as the regression baseline. Track each requested chip independently; backend-advertised chip support does not establish app-level readiness.
+
+| Target | Initial status | Required proof |
+| --- | --- | --- |
+| ESP32-S3 | Planned; unverified in this app | Firmware build/packaging, boot, UART, GPIO co-simulation, and one bus peripheral |
+| ESP32-S31 | Planned; unverified in this app | Confirm available emulator/toolchain/ROM combination, then the same firmware and peripheral probes |
+| ESP32-P4 | Planned; unverified in this app | Firmware build/packaging, boot, UART, GPIO co-simulation, and one bus peripheral |
+
+- Introduce chip and board definitions containing chip identity, physical pin mappings, capabilities, firmware expectations, and artwork. Keep board header labels distinct from SoC GPIO numbers.
+- Persist board/chip selection in projects with migration defaults for existing C6 projects. Pass the selected chip to the backend instead of hardcoding it.
+- Select compatible boards and firmware through the UI; validate GPIO availability and protocol capabilities per board/chip.
+- Provide separate firmware examples, sample circuits, and repeatable smoke probes for S3, S31, and P4. Verify compiler targets, image layout, ROM/revision needs, serial transport, and co-simulation behavior rather than assuming C6 settings transfer.
+- Keep chip-specific setup in infrastructure/board definitions and firmware fixtures, while reusing domain models and component renderers.
+- Enable each target only after its tests pass. Record unsupported features and version requirements. Multiple simulated boards/SoCs in one project are a separate future feature, not implied by adding chip selection.
+
+Acceptance per chip: a desktop project loads compatible firmware, boots, blinks at least one external LED, reads an input, communicates with a supported peripheral, and survives reset and save/reopen using its own verified pin map.
+
+### Delivery order
+
+Stabilize lifecycle and regression checks first. Expand multi-component properties and bus routing next, then grow the catalog on those interfaces. Bring up S3, S31, and P4 as separate verified increments; do not block useful C6 improvements on all three targets being ready. Verify release bundles after each major expansion.
