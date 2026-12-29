@@ -77,6 +77,7 @@ fn main() -> ! {
         mut display,
         mut backlight,
         button,
+        ..
     } = lcd::init(p, &mut buffer);
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);

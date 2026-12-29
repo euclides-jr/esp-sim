@@ -6,7 +6,7 @@ use esp_hal::{
     Blocking,
     delay::Delay,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
-    peripherals::Peripherals,
+    peripherals::{LEDC, Peripherals},
     spi::{
         Mode,
         master::{Address, Command, Config, DataMode, Spi},
@@ -65,6 +65,8 @@ pub struct Board<'a> {
     pub display: Display<'a>,
     /// Still off, so draw before raising it.
     pub backlight: Output<'static>,
+    /// PWM, for dimming the backlight.
+    pub ledc: LEDC<'static>,
     /// Push button on D9 to ground: low while pressed.
     pub button: Input<'static>,
 }
@@ -98,6 +100,7 @@ pub fn init(p: Peripherals, buffer: &mut [u8]) -> Board<'_> {
     Board {
         display,
         backlight,
+        ledc: p.LEDC,
         button: Input::new(p.GPIO20, InputConfig::default().with_pull(Pull::Up)),
     }
 }

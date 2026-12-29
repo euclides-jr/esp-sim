@@ -1,3 +1,5 @@
+#[path = "domain/light.rs"]
+pub mod light;
 #[path = "domain/sht31.rs"]
 pub mod sht31;
 #[path = "domain/ssd1306.rs"]

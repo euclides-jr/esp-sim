@@ -41,7 +41,7 @@ pub struct Studio {
     zoom: f32,
     pan: (f32, f32),
     selected: String,
-    leds: std::collections::HashMap<String, bool>,
+    leds: std::collections::HashMap<String, f32>,
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     status: String,
@@ -406,8 +406,8 @@ impl Studio {
                             v.show_frame(id, frame, cx);
                             v.status = "Running · ESP32-C6".into();
                         }
-                        if let Some((id, on)) = led {
-                            v.leds.insert(id, on);
+                        if let Some((id, brightness)) = led {
+                            v.leds.insert(id, brightness);
                             v.status = "Running · ESP32-C6".into();
                         }
                         if !line.is_empty() {

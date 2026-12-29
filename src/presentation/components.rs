@@ -32,11 +32,12 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
             )
             .child(caption("XIAO ESP32C6", 278., z)),
         PartKind::Led => {
-            let lit = studio.leds.get(&part.id).copied().unwrap_or(false);
-            let artwork = if lit { "led-on.png" } else { "led-off.png" };
+            let brightness = studio.leds.get(&part.id).copied().unwrap_or(0.);
+            let artwork = |file| artwork_at(wokwi.join(file), (31., 32.), (48., 60.), z);
             body(studio, part, 0x252a32, cx)
                 .child(caption("LED", 8., z))
-                .child(artwork_at(wokwi.join(artwork), (31., 32.), (48., 60.), z))
+                .child(artwork("led-off.png"))
+                .child(artwork("led-on.png").opacity(brightness))
         }
         PartKind::Resistor => body(studio, part, 0x252a32, cx)
             .child(artwork_at(
@@ -180,12 +181,7 @@ fn body(studio: &Studio, part: &Component, color: u32, cx: &Context<Studio>) -> 
             }),
         )
 }
-fn artwork_at(
-    path: std::path::PathBuf,
-    at: (f32, f32),
-    size: (f32, f32),
-    z: f32,
-) -> impl IntoElement {
+fn artwork_at(path: std::path::PathBuf, at: (f32, f32), size: (f32, f32), z: f32) -> gpui::Img {
     gpui::img(path)
         .absolute()
         .left(px(at.0 * z))

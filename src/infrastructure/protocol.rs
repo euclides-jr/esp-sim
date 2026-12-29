@@ -28,14 +28,14 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
             .fold(0, |mask, (_, pin)| mask | (1u64 << pin)),
         &mut gpio,
     );
-    let watched = wiring
-        .lcds
-        .iter()
-        .flat_map(|lcd| [lcd.rst, lcd.bl])
-        .flatten()
-        .chain(wiring.leds.iter().map(|(_, pin)| *pin))
-        .fold(0, |mask, pin| mask | (1u64 << pin));
-    fld(2, watched, &mut gpio);
+    let mask = |pins: &mut dyn Iterator<Item = u8>| pins.fold(0, |mask, pin| mask | (1u64 << pin));
+    // Every edge of a reset, but only the waveform of a light: watching a pin that
+    // carries PWM would report thousands of edges a second.
+    let resets = mask(&mut wiring.lcds.iter().filter_map(|lcd| lcd.rst));
+    let backlights = wiring.lcds.iter().filter_map(|lcd| lcd.bl);
+    let lights = mask(&mut backlights.chain(wiring.leds.iter().map(|(_, pin)| *pin)));
+    fld(2, resets, &mut gpio);
+    fld(3, lights, &mut gpio);
     let mut claim = vec![];
     bytes(1, &gpio, &mut claim);
     let mut reg = vec![];

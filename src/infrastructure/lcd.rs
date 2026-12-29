@@ -2,6 +2,7 @@
 use super::protocol::{first_packed, nested, scalar};
 use crate::domain::{
     SpiDisplayRoute,
+    light::Light,
     st77xx::{St77xx, WAVESHARE_35_LCD_F},
 };
 use std::time::{Duration, Instant};
@@ -12,9 +13,10 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 pub(super) struct Lcd {
     route: SpiDisplayRoute,
     controller: St77xx,
-    backlight: bool,
-    /// PWM dimming is shown as on: lit if the pin was high at any time since the last frame.
-    lit: bool,
+    backlight: Light,
+    /// The brightest the backlight was since the last frame, so that firmware toggling
+    /// the pin itself to dim it does not flicker.
+    lit: f32,
     in_reset: bool,
     dirty: bool,
     shown: Instant,
@@ -23,22 +25,21 @@ impl Lcd {
     pub(super) fn new(route: SpiDisplayRoute, pin_levels: u64) -> Self {
         let high = |pin: u8| pin_levels & (1 << pin) != 0;
         // The module pulls an unwired backlight input low and an unwired reset high.
-        let backlight = route.bl.is_some_and(high);
+        let backlight = Light::new(route.bl.is_some_and(high));
         Self {
             in_reset: route.rst.is_some_and(|pin| !high(pin)),
             route,
             controller: St77xx::new(WAVESHARE_35_LCD_F),
+            lit: backlight.brightness(),
             backlight,
-            lit: backlight,
             dirty: true,
             shown: Instant::now(),
         }
     }
     pub(super) fn pin_changed(&mut self, pin: u8, high: bool) {
-        if self.route.bl == Some(pin) && self.backlight != high {
-            self.backlight = high;
-            self.lit |= high;
-            self.dirty = true;
+        if self.route.bl == Some(pin) {
+            self.backlight.set_level(high);
+            self.backlight_changed();
         }
         if self.route.rst == Some(pin) {
             self.in_reset = !high;
@@ -47,6 +48,17 @@ impl Lcd {
                 self.dirty = true;
             }
         }
+    }
+    pub(super) fn pwm_changed(&mut self, pin: u8, period_ns: u64, high_ns: u64) {
+        if self.route.bl == Some(pin) {
+            self.backlight.set_pwm(period_ns, high_ns);
+            self.backlight_changed();
+        }
+    }
+    fn backlight_changed(&mut self) {
+        let brightness = self.backlight.brightness();
+        self.dirty |= brightness != self.lit;
+        self.lit = self.lit.max(brightness);
     }
     /// The chip reset and let go of its pins. The panel itself keeps its picture.
     pub(super) fn chip_reset(&mut self, pin_levels: u64) {
@@ -83,12 +95,17 @@ impl Lcd {
         self.dirty = false;
         self.shown = Instant::now();
         let mut frame = self.controller.frame();
-        if !self.lit {
-            frame.fill(0);
+        if self.lit < 1. {
+            let dimmed: [u8; 256] =
+                std::array::from_fn(|value| (value as f32 * self.lit).round() as u8);
+            for value in &mut frame {
+                *value = dimmed[usize::from(*value)];
+            }
         }
-        // Recheck once more after a falling edge in case it was the end of PWM.
-        self.dirty |= self.lit != self.backlight;
-        self.lit = self.backlight;
+        // Show a backlight that got darker in the next frame.
+        let brightness = self.backlight.brightness();
+        self.dirty |= self.lit != brightness;
+        self.lit = brightness;
         Some((self.route.id.clone(), frame))
     }
 }

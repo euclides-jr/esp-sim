@@ -11,7 +11,18 @@ use embedded_graphics::{
     primitives::{PrimitiveStyle, Rectangle},
     text::{Alignment, Text},
 };
-use esp_hal::{clock::CpuClock, delay::Delay, main};
+use esp_hal::{
+    clock::CpuClock,
+    delay::Delay,
+    gpio::DriveMode,
+    ledc::{
+        LSGlobalClkSource, Ledc, LowSpeed,
+        channel::{self, ChannelIFace},
+        timer::{self, TimerIFace},
+    },
+    main,
+    time::Rate,
+};
 use esp_println::println;
 
 #[panic_handler]
@@ -30,7 +41,8 @@ fn main() -> ! {
     let mut buffer = [0u8; 512];
     let lcd::Board {
         mut display,
-        mut backlight,
+        backlight,
+        ledc,
         ..
     } = lcd::init(p, &mut buffer);
     let delay = Delay::new();
@@ -66,12 +78,35 @@ fn main() -> ! {
     )
     .draw(&mut display)
     .unwrap();
-    backlight.set_high();
+    let mut ledc = Ledc::new(ledc);
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+    let mut pwm = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+    pwm.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty10Bit,
+        clock_source: timer::LSClockSource::APBClk,
+        frequency: Rate::from_khz(5),
+    })
+    .unwrap();
+    let mut brightness = ledc.channel(channel::Number::Channel0, backlight);
+    brightness
+        .configure(channel::config::Config {
+            timer: &pwm,
+            duty_pct: 100,
+            drive_mode: DriveMode::PushPull,
+        })
+        .unwrap();
     println!("LCD_FRAME");
 
     let mut x = 0;
     let mut step = 8;
+    let mut moves = 0u32;
     loop {
+        moves = moves.saturating_add(1);
+        // Half a second at full brightness, then a quarter of the light.
+        if moves == 12 {
+            brightness.set_duty(25).unwrap();
+            println!("LCD_DIMMED");
+        }
         fill(&mut display, x, 350, 24, 24, Rgb565::BLACK);
         if !(0..=296).contains(&(x + step)) {
             step = -step;

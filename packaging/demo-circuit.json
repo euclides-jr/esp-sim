@@ -30,7 +30,7 @@
       "kind": "led",
       "position": [
         290,
-        470
+        388
       ]
     },
     {
@@ -38,7 +38,7 @@
       "kind": "resistor",
       "position": [
         80,
-        470
+        408
       ]
     },
     {
@@ -46,6 +46,22 @@
       "kind": "button",
       "position": [
         600,
+        540
+      ]
+    },
+    {
+      "id": "fading-resistor",
+      "kind": "resistor",
+      "position": [
+        80,
+        555
+      ]
+    },
+    {
+      "id": "fading-led",
+      "kind": "led",
+      "position": [
+        290,
         540
       ]
     }
@@ -179,6 +195,36 @@
       "to": {
         "component": "board",
         "pin": "GPIO23"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO21"
+      },
+      "to": {
+        "component": "fading-resistor",
+        "pin": "1"
+      }
+    },
+    {
+      "from": {
+        "component": "fading-resistor",
+        "pin": "2"
+      },
+      "to": {
+        "component": "fading-led",
+        "pin": "A"
+      }
+    },
+    {
+      "from": {
+        "component": "fading-led",
+        "pin": "C"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
       }
     }
   ]

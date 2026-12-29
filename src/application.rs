@@ -1,7 +1,8 @@
 use crate::domain::Layout;
 use std::io;
 pub struct SimulationEvent {
-    pub led: Option<(String, bool)>,
+    /// An LED and how bright it looks, from 0 to 1.
+    pub led: Option<(String, f32)>,
     pub serial: String,
     pub display: Option<(String, Vec<u8>)>,
 }
@@ -13,9 +14,9 @@ impl SimulationEvent {
             display: None,
         }
     }
-    pub fn led(id: String, on: bool) -> Self {
+    pub fn led(id: String, brightness: f32) -> Self {
         Self {
-            led: Some((id, on)),
+            led: Some((id, brightness)),
             serial: String::new(),
             display: None,
         }

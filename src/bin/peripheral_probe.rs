@@ -1,4 +1,4 @@
-//! End-to-end OLED and SHT31 I2C check using the bundled C6 firmware and the real esp-emu adapter.
+//! End-to-end OLED, SHT31 and PWM check using the bundled C6 firmware and the real esp-emu adapter.
 #![allow(dead_code)]
 #[path = "../application.rs"]
 mod application;
@@ -8,6 +8,12 @@ mod domain;
 mod infrastructure;
 use application::Simulator;
 use std::time::{Duration, Instant};
+/// A smooth climb from dark to full, which for an LEDC fade is 1023/1024 of the time.
+fn faded(brightness: &[f32]) -> bool {
+    brightness
+        .chunk_by(|a, b| b > a && b - a < 0.2)
+        .any(|climb| climb.len() > 50 && climb[0] < 0.1 && climb[climb.len() - 1] > 0.999)
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let firmware = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -24,6 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sda: 22,
         scl: 23,
     });
+    wiring.leds.push(("fading".into(), 21));
     let mut backend = infrastructure::emulator::EspEmulator::default();
     backend.set_sensor(
         "sensor",
@@ -39,6 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let expected = include_bytes!("../../examples/c6-gpio-demo/assets/mountains.ssd1306.bin");
     let mut image_matched = false;
     let mut sensor_matched = false;
+    let mut fade = vec![];
+    let mut blinking_led_dimmed = false;
     while start.elapsed() < Duration::from_secs(6) {
         while let Ok(event) = events.try_recv() {
             if !event.serial.is_empty() {
@@ -53,6 +62,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if event.serial.contains("OLED_FRAME") {
                 firmware_confirmed = true;
             }
+            match event.led {
+                Some((id, brightness)) if id == "fading" => fade.push(brightness),
+                Some((_, brightness)) => blinking_led_dimmed |= ![0., 1.].contains(&brightness),
+                None => {}
+            }
             if let Some((_, pixels)) = event.display {
                 image_matched |= pixels.as_slice() == expected;
                 if pixels.iter().any(|p| *p != 0) {
@@ -60,12 +74,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        if frames >= 8 && firmware_confirmed && image_matched && sensor_matched {
+        if frames >= 8 && firmware_confirmed && image_matched && sensor_matched && faded(&fade) {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     backend.stop();
+    if !faded(&fade) || blinking_led_dimmed {
+        return Err(format!(
+            "PWM check failed: blinking LED dimmed={blinking_led_dimmed}; fade={fade:?}"
+        )
+        .into());
+    }
     if frames < 8 || !firmware_confirmed || !image_matched || !sensor_matched {
         return Err(format!(
             "Peripheral check failed: {frames} nonblank updates; firmware confirmed={firmware_confirmed}; image matched={image_matched}; sensor matched={sensor_matched}"
@@ -73,7 +93,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
     println!(
-        "Peripherals verified: {frames} OLED updates match the image; firmware read SHT31 at 30°C / 60% RH"
+        "Peripherals verified: {frames} OLED updates match the image; firmware read SHT31 at 30°C / 60% RH; LED faded in {} steps",
+        fade.len()
     );
     Ok(())
 }

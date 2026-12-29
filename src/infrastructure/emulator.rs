@@ -17,6 +17,20 @@ use std::{
 /// How far ahead of the last heartbeat to schedule an input, so that it is not late.
 const INPUT_DELAY_NS: u64 = 20_000_000;
 
+struct Led {
+    id: String,
+    pin: u8,
+    light: crate::domain::light::Light,
+    shown: Option<f32>,
+}
+impl Led {
+    /// The LED's brightness, if it changed since the last call.
+    fn poll(&mut self) -> Option<(String, f32)> {
+        let brightness = self.light.brightness();
+        (self.shown.replace(brightness) != Some(brightness)).then(|| (self.id.clone(), brightness))
+    }
+}
+
 /// The firmware file as it was when the emulator read it into flash.
 struct LoadedFirmware {
     path: PathBuf,
@@ -163,12 +177,16 @@ impl Simulator for EspEmulator {
                     return;
                 }
             };
-            for (id, pin) in &wiring.leds {
-                let _ = tx.send_blocking(SimulationEvent::led(
-                    id.clone(),
-                    initial_levels & (1u64 << pin) != 0,
-                ));
-            }
+            let mut leds: Vec<_> = wiring
+                .leds
+                .iter()
+                .map(|(id, pin)| Led {
+                    id: id.clone(),
+                    pin: *pin,
+                    light: crate::domain::light::Light::new(initial_levels & (1u64 << pin) != 0),
+                    shown: None,
+                })
+                .collect();
             *gpio.lock().unwrap() = s.try_clone().ok();
             let mut sensor = crate::domain::sht31::Sht31::default();
             let mut display = crate::domain::ssd1306::Ssd1306::default();
@@ -229,14 +247,19 @@ impl Simulator for EspEmulator {
                     for lcd in &mut lcds {
                         lcd.chip_reset(levels);
                     }
-                    for (id, pin) in &wiring.leds {
-                        let on = levels & (1u64 << pin) != 0;
-                        if tx
-                            .send_blocking(SimulationEvent::led(id.clone(), on))
-                            .is_err()
-                        {
-                            return;
-                        }
+                    for led in &mut leds {
+                        led.light.set_level(levels & (1u64 << led.pin) != 0);
+                    }
+                }
+                if let Some(pwm) = nested(&payload, 12) {
+                    let pin = scalar(pwm, 1).unwrap_or(0) as u8;
+                    let period = scalar(pwm, 2).unwrap_or(0);
+                    let high = scalar(pwm, 3).unwrap_or(0);
+                    for lcd in &mut lcds {
+                        lcd.pwm_changed(pin, period, high);
+                    }
+                    for led in leds.iter_mut().filter(|led| led.pin == pin) {
+                        led.light.set_pwm(period, high);
                     }
                 }
                 if let Some(gpio) = nested(&payload, 3) {
@@ -245,14 +268,16 @@ impl Simulator for EspEmulator {
                     for lcd in &mut lcds {
                         lcd.pin_changed(pin, on);
                     }
-                    for (id, led_pin) in &wiring.leds {
-                        if *led_pin == pin
-                            && tx
-                                .send_blocking(SimulationEvent::led(id.clone(), on))
-                                .is_err()
-                        {
-                            return;
-                        }
+                    for led in leds.iter_mut().filter(|led| led.pin == pin) {
+                        led.light.set_level(on);
+                    }
+                }
+                for (id, brightness) in leds.iter_mut().filter_map(Led::poll) {
+                    if tx
+                        .send_blocking(SimulationEvent::led(id, brightness))
+                        .is_err()
+                    {
+                        return;
                     }
                 }
                 // Clock messages keep arriving while the bus is idle, so the last

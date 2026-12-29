@@ -64,6 +64,7 @@ source assets and firmware build.
 ## Demo circuit
 
 - LED on GPIO2 through a 220 Ω series resistor; button on internal GPIO3.
+- Second LED and resistor on GPIO21/D3, faded by the LEDC peripheral.
 - OLED: VCC→3V3, GND→GND, SDA→GPIO22/D4, SCL→GPIO23/D5, address 0x3C.
 - SHT31: same power and I2C pins, address 0x44. Its canvas controls adjust
   temperature/humidity; readings are session controls and are not saved.
@@ -73,7 +74,8 @@ and prints sensor values in hundredths. GPIO3 is not a XIAO header pin; it is
 shown separately for compatibility with the original firmware fixture.
 
 The firmware uses the published esp-hal, so the same build runs in the simulator and
-on hardware. Resistors support digital series connectivity only; voltage/current and LED brightness are not simulated.
+on hardware. Resistors support digital series connectivity only; voltage and current are not simulated.
+LEDs and the LCD backlight dim with the PWM of the LEDC or MCPWM peripherals.
 
 ## Waveshare 3.5inch RPi LCD (F)
 
@@ -102,7 +104,7 @@ this app ran at about half of real time that way.
 As on the real panel, firmware must select BGR order and inverted colors, and flip
 horizontally (MADCTL MX, or SS in register B6h after unlocking it); otherwise colors
 or orientation look wrong. Touch (GT911), display readback, hardware scrolling,
-partial/idle modes, gamma, and PWM dimming levels are not simulated; one LCD per
+partial/idle modes, and gamma are not simulated; one LCD per
 circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
 example's second binary, `test-card`.
 

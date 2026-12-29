@@ -11,7 +11,13 @@ use esp_hal::delay::Delay;
 use esp_hal::main;
 use esp_hal::{
     clock::CpuClock,
-    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
+    gpio::{DriveMode, Input, InputConfig, Level, Output, OutputConfig, Pull},
+    ledc::{
+        LSGlobalClkSource, Ledc, LowSpeed,
+        channel::{self, ChannelIFace},
+        timer::{self, TimerIFace},
+    },
+    time::Rate,
 };
 use esp_println::println;
 
@@ -41,7 +47,27 @@ fn main() -> ! {
         peripherals.GPIO3,
         InputConfig::default().with_pull(Pull::Up),
     );
-    println!("C6_DEMO_READY led=2 button=3");
+    println!("C6_DEMO_READY led=2 button=3 fading_led=21");
+
+    // The LEDC peripheral fades the second LED by itself while the loop does other work.
+    let mut ledc = Ledc::new(peripherals.LEDC);
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+    let mut pwm = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+    pwm.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty10Bit,
+        clock_source: timer::LSClockSource::APBClk,
+        frequency: Rate::from_khz(5),
+    })
+    .unwrap();
+    let mut fading_led = ledc.channel(channel::Number::Channel0, peripherals.GPIO21);
+    fading_led
+        .configure(channel::config::Config {
+            timer: &pwm,
+            duty_pct: 0,
+            drive_mode: DriveMode::PushPull,
+        })
+        .unwrap();
+    let mut brighter = false;
     let mut i2c =
         esp_hal::i2c::master::I2c::new(peripherals.I2C0, esp_hal::i2c::master::Config::default())
             .unwrap()
@@ -69,6 +95,11 @@ fn main() -> ! {
 
     loop {
         led.toggle();
+        if !fading_led.is_duty_fade_running() {
+            brighter = !brighter;
+            let (from, to) = if brighter { (0, 100) } else { (100, 0) };
+            fading_led.start_duty_fade(from, to, 1000).unwrap();
+        }
         let pressed = button.is_low();
         if pressed != previous_button {
             println!("BUTTON:{}", if pressed { "pressed" } else { "released" });

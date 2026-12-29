@@ -9,7 +9,8 @@ name = "c6-gpio-demo"
 path = "src/bin/main.rs"
 
 [dependencies]
-esp-hal = { version = "~1.2.2", features = ["esp32c6"] }
+# LEDC is still an unstable API.
+esp-hal = { version = "~1.2.2", features = ["esp32c6", "unstable"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c6"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32c6", "uart", "critical-section"] }
 critical-section = "1.2.0"

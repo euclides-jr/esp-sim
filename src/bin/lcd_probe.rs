@@ -1,5 +1,5 @@
 //! End-to-end SPI check: the mipidsi ST7796 driver in C6 firmware, through the real esp-emu
-//! adapter, must draw its test card upright and in the right colors.
+//! adapter, must draw its test card upright and in the right colors, then dim it with PWM.
 //! Pass a path to also save the picture as a PPM image.
 #![allow(dead_code)]
 #[path = "../application.rs"]
@@ -23,6 +23,17 @@ const EXPECTED: [(usize, usize, [u8; 3]); 9] = [
     (315, 240, [0, 251, 0]),
     (315, 270, [0, 0, 255]),
 ];
+/// 255 at a quarter of the light: 255 * 0.25^(1 / 2.2).
+const DIMMED: u8 = 136;
+
+/// The test card with its brightest value shown as `white`.
+fn matches(frame: &[u8], white: u8) -> bool {
+    EXPECTED.iter().all(|&(x, y, color)| {
+        let at = (y * 320 + x) * 3;
+        let scaled = color.map(|v| (f32::from(v) * f32::from(white) / 255.).round() as i16);
+        (0..3).all(|i| (i16::from(frame[at + i]) - scaled[i]).abs() <= i16::from(white != 255))
+    })
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/c6-lcd-demo");
     let project =
@@ -33,9 +44,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = backend.start(&firmware, project.layout.wiring()?)?;
     let start = Instant::now();
     let (mut frames, mut drawn, mut matched_at) = (0, false, None);
-    let (mut moved, mut first_match) = (false, None);
+    let (mut moved, mut dimmed, mut first_match) = (false, false, None);
     let mut last = vec![];
-    while start.elapsed() < Duration::from_secs(15) && !moved {
+    while start.elapsed() < Duration::from_secs(15) && !(moved && dimmed) {
         while let Ok(event) = events.try_recv() {
             if !event.serial.is_empty() {
                 println!("{}", event.serial);
@@ -43,11 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some((_, frame)) = event.display {
                 frames += 1;
-                let matches = EXPECTED.iter().all(|&(x, y, color)| {
-                    let at = (y * 320 + x) * 3;
-                    frame[at..at + 3] == color
-                });
-                if matches && drawn {
+                dimmed |= moved && matches(&frame, DIMMED);
+                if matches(&frame, 255) && drawn {
                     matched_at.get_or_insert_with(|| start.elapsed());
                     // The moving square proves later updates keep arriving.
                     moved |= first_match.get_or_insert_with(|| frame.clone()) != &frame;
@@ -64,12 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(path, ppm)?;
     }
     match matched_at {
-        Some(at) if moved => {
-            println!("LCD verified: test card matched after {at:.1?}; {frames} frames, animating");
+        Some(at) if moved && dimmed => {
+            println!("LCD verified: test card matched after {at:.1?}; {frames} frames, animating, dimmed by PWM");
             Ok(())
         }
         _ => Err(format!(
-            "LCD check failed: {frames} frames; firmware finished drawing={drawn}; test card matched={}; animating={moved}",
+            "LCD check failed: {frames} frames; firmware finished drawing={drawn}; test card matched={}; animating={moved}; dimmed={dimmed}",
             matched_at.is_some()
         )
         .into()),
