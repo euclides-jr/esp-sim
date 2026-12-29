@@ -37,6 +37,29 @@ fn modified(path: &Path) -> Option<SystemTime> {
     path.metadata().and_then(|file| file.modified()).ok()
 }
 
+/// Has the kernel kill the child when this process ends in a way that skips `Drop`, such
+/// as a crash or a signal. It is tied to the thread that spawns the child, so start
+/// simulations from one that lives as long as the app.
+#[cfg(target_os = "linux")]
+fn die_with_parent(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    let parent = std::process::id();
+    // SAFETY: runs between fork and exec, where only async-signal-safe calls are allowed.
+    // prctl and getppid are plain system calls, and neither error path allocates.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // The parent may have died before the request was in place.
+            if libc::getppid() as u32 != parent {
+                return Err(io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Reads esp-emu's log to its end, so that it never blocks on a full pipe. Yields the
 /// address it chose to listen on, or its last words if it exits before that.
 fn follow_log(stderr: ChildStderr) -> mpsc::Receiver<Result<SocketAddr, String>> {
@@ -79,19 +102,18 @@ impl Simulator for EspEmulator {
         if !firmware.is_file() {
             return Err(io::Error::other("Firmware image not found"));
         }
-        let mut child = match Command::new("esp-emu")
+        let mut command = Command::new("esp-emu");
+        command
             .args(["--chip", "esp32c6", "--cosim-tcp", "127.0.0.1:0"])
             // The chosen port is only announced in the log, at this level.
             .env("RUST_LOG", "info")
             .arg("--firmware")
             .arg(firmware)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => return Err(e),
-        };
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        die_with_parent(&mut command);
+        let mut child = command.spawn()?;
         self.gpio = Arc::new(Mutex::new(None));
         self.clock = Arc::new(AtomicU64::new(0));
         self.button_pins = wiring.buttons.iter().cloned().collect();

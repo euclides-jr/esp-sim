@@ -11,6 +11,9 @@ async-channel = "2"
 image = { version = "0.25", default-features = false }
 gpui = { version = "0.2.2", default-features = false, features = ["wayland"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
 

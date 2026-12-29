@@ -107,8 +107,8 @@ circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
 example's second binary, `test-card`.
 
 `cargo run --bin peripheral_probe` checks OLED image bytes and sensor readings with
-the real emulator, and `cargo run --bin lifecycle_probe` checks chip reset and two
-simulations side by side. Each simulation gets its own port, so several windows and
+the real emulator, and `cargo run --bin lifecycle_probe` checks chip reset, two
+simulations side by side, and that a killed app leaves no emulator behind. Each simulation gets its own port, so several windows and
 probes can run at once.
 
 Artwork attribution and licenses are included in `assets/wokwi` and

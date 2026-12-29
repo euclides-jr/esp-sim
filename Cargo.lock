@@ -1484,6 +1484,7 @@ dependencies = [
  "async-channel 2.5.0",
  "gpui",
  "image",
+ "libc",
  "serde",
  "serde_json",
 ]
