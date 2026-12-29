@@ -35,6 +35,9 @@ pub trait Simulator {
         wiring: crate::domain::Wiring,
     ) -> io::Result<async_channel::Receiver<SimulationEvent>>;
     fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) -> io::Result<()>;
+    /// Resets the chip but not the board, as a reset button does. False if nothing was
+    /// reset because the simulation has to be started afresh instead.
+    fn reset(&mut self) -> bool;
     fn stop(&mut self);
     fn is_running(&self) -> bool;
     fn set_button(&mut self, id: &str, pressed: bool) -> io::Result<()>;

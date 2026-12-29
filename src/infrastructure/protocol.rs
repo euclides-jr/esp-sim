@@ -65,6 +65,9 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
         bytes(3, &spi, &mut claim);
         bytes(3, &claim, &mut reg);
     }
+    let mut en = vec![];
+    bytes(19, &[], &mut en);
+    bytes(3, &en, &mut reg);
     let mut msg = vec![];
     bytes(4, &reg, &mut msg);
     send(s, &msg)?;
@@ -73,6 +76,15 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
         return Err(io::Error::other("co-sim registration rejected"));
     }
     Ok(nested(&ack, 5).and_then(|a| scalar(a, 7)).unwrap_or(0))
+}
+/// Drives the chip's EN pin at an emulated time; a time already past means now.
+pub(super) fn drive_en(s: &mut TcpStream, at_ns: u64, high: bool) -> io::Result<()> {
+    let mut level = vec![];
+    fld(1, u64::from(high), &mut level);
+    let mut msg = vec![];
+    fld(1, at_ns, &mut msg);
+    bytes(34, &level, &mut msg);
+    send(s, &msg)
 }
 pub(super) fn send(s: &mut TcpStream, b: &[u8]) -> io::Result<()> {
     // One write per frame: the emulated bus waits for each reply, and a split header

@@ -466,7 +466,12 @@ impl Studio {
         self.status = "Stopped".into();
         cx.notify();
     }
+    /// The board keeps its state across a chip reset: a latched button stays pressed and
+    /// a display keeps its picture.
     fn reset(&mut self, cx: &mut Context<Self>) {
+        if self.simulator.reset() {
+            return;
+        }
         self.stop(cx);
         self.run(cx);
     }

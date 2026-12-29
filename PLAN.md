@@ -126,7 +126,7 @@ Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22
 The firmware uses the published esp-hal 1.2.2. An earlier vendored patch worked around an I2C defect in esp-emu 1.0.0-rc2 (SR.RESP_REC stayed clear); esp-emu fixed it in 1.2.0, and the patch was removed when the minimum became 1.7.0. The application adapter sends normal protocol ACK/data replies.
 
 
-End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the bundled firmware, registers a display on GPIO22/23, and requires nonblank framebuffer updates, an exact match to the embedded image, and the firmware's OLED frame marker within six seconds. Stop any other simulation first because the adapter currently uses localhost port 5590.
+End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the bundled firmware, registers a display on GPIO22/23, and requires nonblank framebuffer updates, an exact match to the embedded image, and the firmware's OLED frame marker within six seconds.
 
 ## SHT31 sensor
 
@@ -162,7 +162,7 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 - Handle emulator startup failure, early exit, crash, port conflicts, failed registration, dropped connections, and malformed protocol frames. Show actionable errors and a correct simulation state in the UI.
 - Make Run/Stop/Reset idempotent, cancel startup retries and workers on stop, close sockets, reap processes, and prevent stale events or GPIO claims from surviving a session change.
-- Replace the fixed TCP port with per-session connection allocation. Define reconnect behavior explicitly; do not resume with stale pin or peripheral state.
+- Per-session ports are done: esp-emu picks one and the adapter reads it from its log. Define reconnect behavior explicitly; do not resume with stale pin or peripheral state.
 - Bound event queues and serial retention; coalesce display updates so bus traffic cannot stall the UI or grow memory without limit.
 - Add automated project migration/round-trip, connection validation, multi-component routing, bus peripheral, and emulator lifecycle checks. Maintain focused end-to-end firmware probes.
 - Verify optimized Linux release packaging, relocated resource loading, fresh-profile startup, dependency checks, and existing-project preservation. Validate x86_64 and aarch64 builds separately and document tested distributions.

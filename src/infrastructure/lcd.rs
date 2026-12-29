@@ -48,6 +48,12 @@ impl Lcd {
             }
         }
     }
+    /// The chip reset and let go of its pins. The panel itself keeps its picture.
+    pub(super) fn chip_reset(&mut self, pin_levels: u64) {
+        for pin in [self.route.rst, self.route.bl].into_iter().flatten() {
+            self.pin_changed(pin, pin_levels & (1 << pin) != 0);
+        }
+    }
     /// One SpiTransfer. D/C comes from the pin levels sampled as it was clocked.
     pub(super) fn transfer(&mut self, transfer: &[u8]) {
         let mosi = nested(transfer, 13).and_then(first_packed);

@@ -1,16 +1,65 @@
 use super::{lcd::Lcd, protocol::*};
 use crate::application::{SimulationEvent, Simulator};
 use std::{
-    io,
-    net::TcpStream,
-    process::{Child, Command, Stdio},
+    io::{self, BufRead},
+    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::{Child, ChildStderr, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     thread,
-    time::Duration,
+    time::SystemTime,
 };
+
+/// How far ahead of the last heartbeat to schedule an input, so that it is not late.
+const INPUT_DELAY_NS: u64 = 20_000_000;
+
+/// The firmware file as it was when the emulator read it into flash.
+struct LoadedFirmware {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+}
+impl LoadedFirmware {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.into(),
+            modified: modified(path),
+        }
+    }
+    fn is_current(&self) -> bool {
+        self.modified.is_some() && self.modified == modified(&self.path)
+    }
+}
+fn modified(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|file| file.modified()).ok()
+}
+
+/// Reads esp-emu's log to its end, so that it never blocks on a full pipe. Yields the
+/// address it chose to listen on, or its last words if it exits before that.
+fn follow_log(stderr: ChildStderr) -> mpsc::Receiver<Result<SocketAddr, String>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut last = String::from("esp-emu exited");
+        for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            if let Some(address) = listening_address(&line) {
+                let _ = tx.send(Ok(address));
+            }
+            if !line.trim().is_empty() {
+                last = line;
+            }
+        }
+        let _ = tx.send(Err(last));
+    });
+    rx
+}
+fn listening_address(line: &str) -> Option<SocketAddr> {
+    let (_, address) = line.split_once("tcp: listening on ")?;
+    address.trim().parse().ok()
+}
+
 #[derive(Default)]
 pub struct EspEmulator {
     sensor_readings: Arc<Mutex<std::collections::HashMap<String, crate::domain::sht31::Reading>>>,
@@ -19,6 +68,7 @@ pub struct EspEmulator {
     gpio: Arc<Mutex<Option<TcpStream>>>,
     clock: Arc<AtomicU64>,
     process: Option<Child>,
+    firmware: Option<LoadedFirmware>,
 }
 impl Simulator for EspEmulator {
     fn start(
@@ -30,11 +80,13 @@ impl Simulator for EspEmulator {
             return Err(io::Error::other("Firmware image not found"));
         }
         let mut child = match Command::new("esp-emu")
-            .args(["--chip", "esp32c6", "--cosim-tcp", "127.0.0.1:5590"])
+            .args(["--chip", "esp32c6", "--cosim-tcp", "127.0.0.1:0"])
+            // The chosen port is only announced in the log, at this level.
+            .env("RUST_LOG", "info")
             .arg("--firmware")
             .arg(firmware)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
         {
             Ok(c) => c,
@@ -44,12 +96,13 @@ impl Simulator for EspEmulator {
         self.clock = Arc::new(AtomicU64::new(0));
         self.button_pins = wiring.buttons.iter().cloned().collect();
         self.pressed_buttons.clear();
+        self.firmware = Some(LoadedFirmware::new(firmware));
         let stdout = child.stdout.take().unwrap();
+        let address = follow_log(child.stderr.take().unwrap());
         self.process = Some(child);
         let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
         let logs = tx.clone();
         thread::spawn(move || {
-            use std::io::BufRead;
             for line in io::BufReader::new(stdout).lines() {
                 match line {
                     Ok(line) => {
@@ -65,19 +118,18 @@ impl Simulator for EspEmulator {
         let gpio = self.gpio.clone();
         let clock = self.clock.clone();
         thread::spawn(move || {
-            let mut stream = None;
-            for _ in 0..60 {
-                if let Ok(s) = TcpStream::connect("127.0.0.1:5590") {
-                    stream = Some(s);
-                    break;
+            let connection = address
+                .recv()
+                .unwrap_or_else(|closed| Err(closed.to_string()))
+                .and_then(|address| TcpStream::connect(address).map_err(|e| e.to_string()));
+            let mut s = match connection {
+                Ok(s) => s,
+                Err(error) => {
+                    let _ = tx.send_blocking(SimulationEvent::serial(format!(
+                        "Co-simulation connection failed: {error}"
+                    )));
+                    return;
                 }
-                thread::sleep(Duration::from_millis(50))
-            }
-            let Some(mut s) = stream else {
-                let _ = tx.send_blocking(SimulationEvent::serial(
-                    "Co-simulation connection failed".into(),
-                ));
-                return;
             };
             let _ = s.set_nodelay(true);
             let initial_levels = match register(&mut s, &wiring) {
@@ -146,8 +198,24 @@ impl Simulator for EspEmulator {
                         }
                     }
                 }
-                if topic == "SIM/CLOCK" {
+                // Time starts over at a chip reset.
+                if topic == "SIM/CLOCK" || topic == "SIM/RESET" {
                     clock.store(scalar(&payload, 1).unwrap_or(0), Ordering::Relaxed);
+                }
+                if let Some(reset) = nested(&payload, 9) {
+                    let levels = scalar(reset, 1).unwrap_or(0);
+                    for lcd in &mut lcds {
+                        lcd.chip_reset(levels);
+                    }
+                    for (id, pin) in &wiring.leds {
+                        let on = levels & (1u64 << pin) != 0;
+                        if tx
+                            .send_blocking(SimulationEvent::led(id.clone(), on))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
                 }
                 if let Some(gpio) = nested(&payload, 3) {
                     let pin = scalar(gpio, 1).unwrap_or(0) as u8;
@@ -212,7 +280,7 @@ impl Simulator for EspEmulator {
                 1,
                 self.clock
                     .load(Ordering::Relaxed)
-                    .saturating_add(20_000_000),
+                    .saturating_add(INPUT_DELAY_NS),
                 &mut msg,
             );
             bytes(6, &drive, &mut msg);
@@ -227,6 +295,24 @@ impl Simulator for EspEmulator {
         }
         Ok(())
     }
+    fn reset(&mut self) -> bool {
+        let exited = !matches!(self.process.as_mut().map(Child::try_wait), Some(Ok(None)));
+        // A reset keeps what is in flash, so rebuilt firmware needs a new emulator.
+        let rebuilt = !self
+            .firmware
+            .as_ref()
+            .is_some_and(LoadedFirmware::is_current);
+        if exited || rebuilt {
+            return false;
+        }
+        let release = self.clock.load(Ordering::Relaxed) + INPUT_DELAY_NS;
+        let mut socket = self.gpio.lock().unwrap();
+        socket.as_mut().is_some_and(|s| {
+            drive_en(s, 0, false)
+                .and_then(|()| drive_en(s, release, true))
+                .is_ok()
+        })
+    }
     fn stop(&mut self) {
         if let Some(mut child) = self.process.take() {
             let _ = child.kill();
@@ -238,5 +324,20 @@ impl Simulator for EspEmulator {
 impl Drop for EspEmulator {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_port_in_the_log() {
+        let line = "[INFO  cosim] tcp: listening on 127.0.0.1:38007";
+        assert_eq!(
+            listening_address(line),
+            Some(SocketAddr::from(([127, 0, 0, 1], 38007)))
+        );
+        let control = "[INFO  cli::run] control channel listening on 127.0.0.1:34345";
+        assert_eq!(listening_address(control), None);
     }
 }

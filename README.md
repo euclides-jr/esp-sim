@@ -23,7 +23,9 @@ cargo run --bin esp-sim
 ```
 
 The app loads `circuit.json` from the working directory. Ctrl+S saves; Ctrl+O
-reopens it. F5 runs, F6 stops, and F7 restarts the selected firmware. The Firmware
+reopens it. F5 runs, F6 stops, and F7 resets the chip as a
+board's reset button does: flash contents, latched buttons and display pictures stay.
+If the firmware file changed since the start, F7 loads the new one instead. The Firmware
 button selects a merged C6 flash image. Middle-drag pans, wheel zooms, and parts
 can be dragged. Click two pin markers to wire them; right-click a wire to remove
 it. Ctrl+Z/Ctrl+Shift+Z undo/redo edits. Wires route themselves
@@ -104,10 +106,10 @@ partial/idle modes, gamma, and PWM dimming levels are not simulated; one LCD per
 circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
 example's second binary, `test-card`.
 
-Stop any active simulation before running `cargo run --bin peripheral_probe`,
-which checks OLED image bytes and sensor readings with the real emulator.
-The backend currently uses fixed loopback TCP port 5590, so only one simulation
-should run at a time.
+`cargo run --bin peripheral_probe` checks OLED image bytes and sensor readings with
+the real emulator, and `cargo run --bin lifecycle_probe` checks chip reset and two
+simulations side by side. Each simulation gets its own port, so several windows and
+probes can run at once.
 
 Artwork attribution and licenses are included in `assets/wokwi` and
 `assets/seeed`. See PLAN.md for progress and AGENTS.md for development guidance.
