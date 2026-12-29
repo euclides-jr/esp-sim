@@ -64,6 +64,14 @@
         290,
         540
       ]
+    },
+    {
+      "id": "knob",
+      "kind": "knob",
+      "position": [
+        430,
+        520
+      ]
     }
   ],
   "connections": [
@@ -225,6 +233,36 @@
       "to": {
         "component": "board",
         "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "knob",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "knob",
+        "pin": "SIG"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO0"
+      }
+    },
+    {
+      "from": {
+        "component": "knob",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
       }
     }
   ]

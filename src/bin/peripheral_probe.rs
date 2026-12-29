@@ -31,7 +31,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scl: 23,
     });
     wiring.leds.push(("fading".into(), 21));
-    let mut backend = infrastructure::emulator::EspEmulator::default();
+    // A name with a space, which control commands could not carry.
+    wiring.knobs.push(("my knob".into(), 0));
+    let mut backend = infrastructure::emulator::EspEmulator::new(
+        infrastructure::resources::Resources::discover()
+            .assets
+            .join("parts"),
+    );
     backend.set_sensor(
         "sensor",
         domain::sht31::Reading {
@@ -39,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             humidity: 60.,
         },
     )?;
+    backend.set_knob("my knob", 25);
     let events = backend.start(firmware, wiring)?;
     let start = Instant::now();
     let mut frames = 0;
@@ -46,6 +53,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let expected = include_bytes!("../../examples/c6-gpio-demo/assets/mountains.ssd1306.bin");
     let mut image_matched = false;
     let mut sensor_matched = false;
+    // Set before the start, then turned while running.
+    let mut turns = [(25, 825), (75, 2475)].into_iter();
+    let mut turn = turns.next();
     let mut fade = vec![];
     let mut blinking_led_dimmed = false;
     while start.elapsed() < Duration::from_secs(6) {
@@ -58,6 +68,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .contains("SHT31: temperature_centi=2999 humidity_centi=6000")
             {
                 sensor_matched = true;
+            }
+            if let Some(reading) = event.serial.strip_prefix("KNOB: millivolts=")
+                && let Some((_, expected)) = turn
+                && reading.parse::<i32>()?.abs_diff(expected) < 30
+            {
+                turn = turns.next();
+                if let Some((percent, _)) = turn {
+                    backend.set_knob("my knob", percent);
+                }
             }
             if event.serial.contains("OLED_FRAME") {
                 firmware_confirmed = true;
@@ -74,12 +93,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        if frames >= 8 && firmware_confirmed && image_matched && sensor_matched && faded(&fade) {
+        if frames >= 8
+            && firmware_confirmed
+            && image_matched
+            && sensor_matched
+            && faded(&fade)
+            && turn.is_none()
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     backend.stop();
+    if let Some((percent, expected)) = turn {
+        return Err(
+            format!("Knob check failed: no reading near {expected} mV at {percent} %").into(),
+        );
+    }
     if !faded(&fade) || blinking_led_dimmed {
         return Err(format!(
             "PWM check failed: blinking LED dimmed={blinking_led_dimmed}; fade={fade:?}"
@@ -93,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
     println!(
-        "Peripherals verified: {frames} OLED updates match the image; firmware read SHT31 at 30°C / 60% RH; LED faded in {} steps",
+        "Peripherals verified: {frames} OLED updates match the image; firmware read SHT31 at 30°C / 60% RH; LED faded in {} steps; knob read at 25 % and 75 %",
         fade.len()
     );
     Ok(())

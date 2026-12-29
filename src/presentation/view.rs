@@ -33,6 +33,7 @@ impl Render for Studio {
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, _, cx| {
                     v.drag = None;
+                    v.held_knob = None;
                     v.release_held_button(cx);
                 }),
             )
@@ -135,6 +136,12 @@ impl Render for Studio {
                                 "Add LED",
                                 0x343943,
                                 |v, c| v.add_part(crate::domain::PartKind::Led, c),
+                                cx,
+                            ))
+                            .child(btn(
+                                "Add knob",
+                                0x343943,
+                                |v, c| v.add_part(crate::domain::PartKind::Knob, c),
                                 cx,
                             ))
                             .child(btn(
@@ -259,6 +266,11 @@ impl Render for Studio {
                                             && p.kind == crate::domain::PartKind::WaveshareLcd35F
                                     }) {
                                         "320×480 ST7796S over SPI · touch not simulated"
+                                    } else if self.layout.components.iter().any(|p| {
+                                        p.id == self.selected
+                                            && p.kind == crate::domain::PartKind::Knob
+                                    }) {
+                                        "Potentiometer · drag or scroll to turn · SIG needs an ADC pin"
                                     } else {
                                         "XIAO ESP32C6 · esp-hal firmware"
                                     }

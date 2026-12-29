@@ -31,7 +31,7 @@ fn main() {
                 let view = cx.new(|cx| {
                     Studio::new(
                         cx,
-                        Box::new(EspEmulator::default()),
+                        Box::new(EspEmulator::new(resources.assets.join("parts"))),
                         Box::new(JsonLayoutStore("circuit.json".into())),
                         resources.firmware,
                         resources.assets,

@@ -12,6 +12,7 @@ pub(super) fn size(kind: PartKind) -> (f32, f32) {
         PartKind::Oled => (284., 210.),
         PartKind::Sht31 => (240., 190.),
         PartKind::WaveshareLcd35F => (340., 450.),
+        PartKind::Knob => (130., 150.),
     }
 }
 pub(super) fn bounds(part: &Component) -> Rect {
@@ -43,6 +44,7 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
             };
             (Side::Bottom, w / 2. + (slot - 1.5) * 60.)
         }
+        PartKind::Knob => (Side::Bottom, 30. + 35. * index),
         PartKind::WaveshareLcd35F => (Side::Left, 50. + 50. * index),
     };
     let (x, y) = part.position;

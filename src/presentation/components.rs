@@ -15,6 +15,8 @@ pub(super) fn lcd_image(frame: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage
     ])))
 }
 const TEXT: u32 = 0xe6e8ec;
+/// Where a knob is until it is turned, in percent.
+pub(super) const KNOB_START: f32 = 50.;
 const MUTED: u32 = 0x9ba3b1;
 
 pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) -> AnyElement {
@@ -125,6 +127,37 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                         .child(sensor_button("RH +", &part.id, 0., 5., z, cx)),
                 )
         }
+        PartKind::Knob => {
+            let percent = studio.knobs.get(&part.id).copied().unwrap_or(KNOB_START);
+            let (turned, scrolled) = (part.id.clone(), part.id.clone());
+            body(studio, part, 0x252a32, cx)
+                .child(caption("Knob", 6., z))
+                .child(
+                    knob(percent / 100.)
+                        .id(SharedString::from(format!("control-{}", part.id)))
+                        .absolute()
+                        .left(px(31. * z))
+                        .top(px(30. * z))
+                        .size(px(68. * z))
+                        .cursor(gpui::CursorStyle::ResizeUpDown)
+                        // Turning the knob must neither drag the part nor zoom.
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                v.hold_knob(turned.clone(), e.position);
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(
+                            move |v, e: &gpui::ScrollWheelEvent, _, cx| {
+                                cx.stop_propagation();
+                                let notches = f32::from(e.delta.pixel_delta(px(20.)).y) / 20.;
+                                v.turn_knob(&scrolled, notches, cx);
+                            },
+                        )),
+                )
+                .child(note(format!("{percent:.0} %"), 101., z))
+        }
         PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
             .child(
                 div()
@@ -207,6 +240,35 @@ fn caption(text: impl Into<SharedString>, top: f32, z: f32) -> Div {
 }
 fn note(text: impl Into<SharedString>, top: f32, z: f32) -> Div {
     line(text, top, 12., MUTED, z)
+}
+/// A cap with a pointer that sweeps 270 degrees, from bottom left to bottom right.
+fn knob(turned: f32) -> Div {
+    let pointer = gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let angle = (turned * 270. - 135.).to_radians();
+            let radius = bounds.size.width / 2.;
+            let at = |distance: f32| {
+                bounds.center()
+                    + gpui::point(
+                        radius * (angle.sin() * distance),
+                        -radius * (angle.cos() * distance),
+                    )
+            };
+            let mut pen = gpui::PathBuilder::stroke(radius * 0.13);
+            pen.move_to(at(0.35));
+            pen.line_to(at(0.8));
+            if let Ok(line) = pen.build() {
+                window.paint_path(line, rgb(0xf4f6f8));
+            }
+        },
+    );
+    div()
+        .rounded_full()
+        .bg(rgb(0x3a4453))
+        .border_2()
+        .border_color(rgb(0x7b889b))
+        .child(pointer.size_full())
 }
 fn oled_glass(frame: Vec<u8>) -> gpui::Canvas<()> {
     gpui::canvas(

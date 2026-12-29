@@ -65,12 +65,13 @@ source assets and firmware build.
 
 - LED on GPIO2 through a 220 Ω series resistor; button on internal GPIO3.
 - Second LED and resistor on GPIO21/D3, faded by the LEDC peripheral.
+- Knob: VCC→3V3, GND→GND, SIG→GPIO0/D0. Drag it up or down, or scroll on it, to turn it.
 - OLED: VCC→3V3, GND→GND, SDA→GPIO22/D4, SCL→GPIO23/D5, address 0x3C.
 - SHT31: same power and I2C pins, address 0x44. Its canvas controls adjust
   temperature/humidity; readings are session controls and are not saved.
 
-The demo firmware draws a mountain image, toggles the LED, reads the button,
-and prints sensor values in hundredths. GPIO3 is not a XIAO header pin; it is
+The demo firmware draws a mountain image, toggles the LED, reads the button, and
+prints the knob's voltage and the sensor values in hundredths. GPIO3 is not a XIAO header pin; it is
 shown separately for compatibility with the original firmware fixture.
 
 The firmware uses the published esp-hal, so the same build runs in the simulator and
@@ -114,4 +115,4 @@ simulations side by side, and that a killed app leaves no emulator behind. Each 
 probes can run at once.
 
 Artwork attribution and licenses are included in `assets/wokwi` and
-`assets/seeed`. See PLAN.md for progress and AGENTS.md for development guidance.
+`assets/seeed`, and those of the bundled esp-emu parts in `assets/parts`. See PLAN.md for progress and AGENTS.md for development guidance.

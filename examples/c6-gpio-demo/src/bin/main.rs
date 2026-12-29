@@ -10,6 +10,7 @@
 use esp_hal::delay::Delay;
 use esp_hal::main;
 use esp_hal::{
+    analog::adc::{Adc, AdcCalCurve, AdcConfig, Attenuation},
     clock::CpuClock,
     gpio::{DriveMode, Input, InputConfig, Level, Output, OutputConfig, Pull},
     ledc::{
@@ -68,6 +69,12 @@ fn main() -> ! {
         })
         .unwrap();
     let mut brighter = false;
+
+    let mut adc_config = AdcConfig::new();
+    let mut knob =
+        adc_config.enable_pin_with_cal::<_, AdcCalCurve<_>>(peripherals.GPIO0, Attenuation::_11dB);
+    let mut adc = Adc::new(peripherals.ADC1, adc_config);
+    let mut previous_knob = 0;
     let mut i2c =
         esp_hal::i2c::master::I2c::new(peripherals.I2C0, esp_hal::i2c::master::Config::default())
             .unwrap()
@@ -104,6 +111,16 @@ fn main() -> ! {
         if pressed != previous_button {
             println!("BUTTON:{}", if pressed { "pressed" } else { "released" });
             previous_button = pressed;
+        }
+        // Calibrated readings are in millivolts. The first one never matches.
+        let millivolts = loop {
+            if let Ok(value) = adc.read_oneshot(&mut knob) {
+                break value;
+            }
+        };
+        if millivolts.abs_diff(previous_knob) > 20 {
+            println!("KNOB: millivolts={millivolts}");
+            previous_knob = millivolts;
         }
         if oled_write(
             &mut i2c,

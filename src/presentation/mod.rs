@@ -35,6 +35,9 @@ pub struct Studio {
     pressed: std::collections::HashSet<String>,
     /// The button held down by the mouse; a latched one stays pressed without it.
     held_button: Option<String>,
+    /// Knob positions in percent, and the knob being turned by the mouse.
+    knobs: std::collections::HashMap<String, f32>,
+    held_knob: Option<(String, gpui::Point<gpui::Pixels>)>,
     layout: Layout,
     wires: wires::WireCache,
     history: history::LayoutHistory,
@@ -89,6 +92,8 @@ impl Studio {
             focus: cx.focus_handle(),
             pressed: Default::default(),
             held_button: None,
+            knobs: Default::default(),
+            held_knob: None,
             zoom: 1.,
             pan: (0., 0.),
             selected: "board".into(),
@@ -158,6 +163,7 @@ impl Studio {
         } else {
             self.pan_pointer = None;
         }
+        self.drag_knob(event, cx);
         self.drag_component(event, cx);
     }
     fn drag_component(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
@@ -215,6 +221,33 @@ impl Studio {
         position.1 += delta.1;
         cx.notify();
     }
+    fn hold_knob(&mut self, id: String, pointer: gpui::Point<gpui::Pixels>) {
+        self.selected = id.clone();
+        self.held_knob = Some((id, pointer));
+    }
+    /// Up and right turn it up. The full range takes `TRAVEL` pixels.
+    fn drag_knob(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        const TRAVEL: f32 = 150.;
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            self.held_knob = None;
+        }
+        let Some((id, pointer)) = &mut self.held_knob else {
+            return;
+        };
+        let moved = event.position - *pointer;
+        *pointer = event.position;
+        let id = id.clone();
+        self.turn_knob(&id, f32::from(moved.x - moved.y) * 100. / TRAVEL, cx);
+    }
+    fn turn_knob(&mut self, id: &str, percent: f32, cx: &mut Context<Self>) {
+        let position = self
+            .knobs
+            .entry(id.into())
+            .or_insert(components::KNOB_START);
+        *position = (*position + percent).clamp(0., 100.);
+        self.simulator.set_knob(id, position.round() as u8);
+        cx.notify();
+    }
     fn hold_button(&mut self, id: String, cx: &mut Context<Self>) {
         self.set_button(&id, true, cx);
         self.held_button = Some(id);
@@ -263,6 +296,7 @@ impl Studio {
             crate::domain::PartKind::Oled => "oled",
             crate::domain::PartKind::Sht31 => "sensor",
             crate::domain::PartKind::WaveshareLcd35F => "lcd",
+            crate::domain::PartKind::Knob => "knob",
             _ => "button",
         };
         let mut number = 1;

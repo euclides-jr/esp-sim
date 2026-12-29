@@ -1,4 +1,8 @@
-use super::{lcd::Lcd, protocol::*};
+use super::{
+    lcd::Lcd,
+    parts::{Controls, Parts},
+    protocol::*,
+};
 use crate::application::{SimulationEvent, Simulator};
 use std::{
     io::{self, BufRead},
@@ -74,15 +78,24 @@ fn die_with_parent(command: &mut Command) {
     }
 }
 
-/// Reads esp-emu's log to its end, so that it never blocks on a full pipe. Yields the
-/// address it chose to listen on, or its last words if it exits before that.
-fn follow_log(stderr: ChildStderr) -> mpsc::Receiver<Result<SocketAddr, String>> {
-    let (tx, rx) = mpsc::channel();
+/// What esp-emu announces in its log once it is ready.
+struct Announced {
+    /// The co-simulation address, or esp-emu's last words if it exits before that.
+    cosim: mpsc::Receiver<Result<SocketAddr, String>>,
+    control: mpsc::Receiver<SocketAddr>,
+}
+/// Reads esp-emu's log to its end, so that it never blocks on a full pipe.
+fn follow_log(stderr: ChildStderr) -> Announced {
+    let (tx, cosim) = mpsc::channel();
+    let (control_tx, control) = mpsc::channel();
     thread::spawn(move || {
         let mut last = String::from("esp-emu exited");
         for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(address) = listening_address(&line) {
+            if let Some(address) = address_after(&line, "tcp: listening on ") {
                 let _ = tx.send(Ok(address));
+            }
+            if let Some(address) = address_after(&line, "control channel listening on ") {
+                let _ = control_tx.send(address);
             }
             if !line.trim().is_empty() {
                 last = line;
@@ -90,10 +103,10 @@ fn follow_log(stderr: ChildStderr) -> mpsc::Receiver<Result<SocketAddr, String>>
         }
         let _ = tx.send(Err(last));
     });
-    rx
+    Announced { cosim, control }
 }
-fn listening_address(line: &str) -> Option<SocketAddr> {
-    let (_, address) = line.split_once("tcp: listening on ")?;
+fn address_after(line: &str, announcement: &str) -> Option<SocketAddr> {
+    let (_, address) = line.split_once(announcement)?;
     address.trim().parse().ok()
 }
 
@@ -104,8 +117,19 @@ pub struct EspEmulator {
     pressed_buttons: std::collections::HashSet<String>,
     gpio: Arc<Mutex<Option<TcpStream>>>,
     clock: Arc<AtomicU64>,
+    knob_positions: std::collections::HashMap<String, u8>,
+    controls: Option<Controls>,
+    /// Where the modules of the parts that esp-emu runs are.
+    part_modules: PathBuf,
     process: Option<Child>,
     firmware: Option<LoadedFirmware>,
+}
+impl EspEmulator {
+    pub fn new(part_modules: PathBuf) -> Self {
+        let mut emulator = Self::default();
+        emulator.part_modules = part_modules;
+        emulator
+    }
 }
 impl Simulator for EspEmulator {
     fn start(
@@ -125,6 +149,10 @@ impl Simulator for EspEmulator {
             .arg(firmware)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let parts = Parts::new(&self.part_modules, &wiring)?;
+        if let Some(parts) = &parts {
+            parts.add_to(&mut command);
+        }
         #[cfg(target_os = "linux")]
         die_with_parent(&mut command);
         let mut child = command.spawn()?;
@@ -134,10 +162,16 @@ impl Simulator for EspEmulator {
         self.pressed_buttons.clear();
         self.firmware = Some(LoadedFirmware::new(firmware));
         let stdout = child.stdout.take().unwrap();
-        let address = follow_log(child.stderr.take().unwrap());
+        let announced = follow_log(child.stderr.take().unwrap());
         self.process = Some(child);
         let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
         let logs = tx.clone();
+        self.controls = parts.map(|parts| parts.control(announced.control, tx.clone()));
+        if let Some(controls) = &self.controls {
+            for (id, percent) in &self.knob_positions {
+                controls.turn(id, *percent);
+            }
+        }
         thread::spawn(move || {
             for line in io::BufReader::new(stdout).lines() {
                 match line {
@@ -154,7 +188,8 @@ impl Simulator for EspEmulator {
         let gpio = self.gpio.clone();
         let clock = self.clock.clone();
         thread::spawn(move || {
-            let connection = address
+            let connection = announced
+                .cosim
                 .recv()
                 .unwrap_or_else(|closed| Err(closed.to_string()))
                 .and_then(|address| TcpStream::connect(address).map_err(|e| e.to_string()));
@@ -304,6 +339,13 @@ impl Simulator for EspEmulator {
             .insert(id.into(), reading);
         Ok(())
     }
+    fn set_knob(&mut self, id: &str, percent: u8) {
+        let percent = percent.min(100);
+        self.knob_positions.insert(id.into(), percent);
+        if let Some(controls) = &self.controls {
+            controls.turn(id, percent);
+        }
+    }
     fn is_running(&self) -> bool {
         self.process.is_some()
     }
@@ -366,6 +408,7 @@ impl Simulator for EspEmulator {
             let _ = child.wait();
         }
         *self.gpio.lock().unwrap() = None;
+        self.controls = None;
     }
 }
 impl Drop for EspEmulator {
@@ -381,10 +424,10 @@ mod tests {
     fn finds_the_port_in_the_log() {
         let line = "[INFO  cosim] tcp: listening on 127.0.0.1:38007";
         assert_eq!(
-            listening_address(line),
+            address_after(line, "tcp: listening on "),
             Some(SocketAddr::from(([127, 0, 0, 1], 38007)))
         );
         let control = "[INFO  cli::run] control channel listening on 127.0.0.1:34345";
-        assert_eq!(listening_address(control), None);
+        assert_eq!(address_after(control, "tcp: listening on "), None);
     }
 }

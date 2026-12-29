@@ -8,6 +8,9 @@ pub mod ssd1306;
 pub mod st77xx;
 use std::collections::HashSet;
 
+/// The ESP32-C6 has ADC channels on GPIO0 to GPIO6.
+const LAST_ADC_GPIO: u8 = 6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartKind {
     Board,
@@ -17,6 +20,7 @@ pub enum PartKind {
     Oled,
     Sht31,
     WaveshareLcd35F,
+    Knob,
 }
 impl PartKind {
     pub fn pins(self) -> &'static [&'static str] {
@@ -29,6 +33,7 @@ impl PartKind {
             Self::Button => &["A", "B"],
             Self::Resistor => &["1", "2"],
             Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
+            Self::Knob => &["GND", "SIG", "VCC"],
             Self::WaveshareLcd35F => &["VCC", "GND", "MOSI", "SCLK", "CS", "DC", "RST", "BL"],
         }
     }
@@ -175,6 +180,8 @@ pub struct Wiring {
     pub sensors: Vec<DisplayRoute>,
     pub leds: Vec<(String, u8)>,
     pub buttons: Vec<(String, u8)>,
+    /// Knobs across the supply, with the wiper on an ADC pin.
+    pub knobs: Vec<(String, u8)>,
 }
 impl Layout {
     /// The net each connection belongs to: wires joined at a pin share a number.
@@ -340,6 +347,14 @@ impl Layout {
                         });
                     }
                 }
+                PartKind::Knob if powered(&part.id) => {
+                    if let Some(pin) = gpio(&part.id, "SIG") {
+                        if pin > LAST_ADC_GPIO {
+                            return Err("A knob needs an ADC pin: D0, D1, D2 or GPIO3".into());
+                        }
+                        wiring.knobs.push((part.id.clone(), pin));
+                    }
+                }
                 PartKind::WaveshareLcd35F if powered(&part.id) => {
                     let pin = |name| gpio(&part.id, name);
                     if let (Some(sclk), Some(mosi), Some(cs), Some(dc)) =
@@ -410,6 +425,37 @@ mod tests {
         assert_eq!(wiring.sensors.len(), 1);
         assert_eq!(wiring.sensors[0].sda, 22);
         assert_eq!(wiring.sensors[0].scl, 23);
+    }
+    #[test]
+    fn knob_needs_power_and_an_adc_pin() {
+        let wiring = |pins: &[(&str, &str)]| {
+            let mut layout = Layout::default();
+            layout.components.push(Component {
+                id: "knob".into(),
+                kind: PartKind::Knob,
+                position: (0., 0.),
+            });
+            for (pin, board_pin) in pins {
+                let end = |component: &str, pin: &str| PinRef {
+                    component: component.into(),
+                    pin: pin.into(),
+                };
+                layout.connections.push(Connection {
+                    from: end("knob", pin),
+                    to: end("board", board_pin),
+                });
+            }
+            layout.wiring()
+        };
+        let power = [("VCC", "3V3"), ("GND", "GND")];
+        assert!(wiring(&[("SIG", "GPIO0")]).unwrap().knobs.is_empty());
+        assert_eq!(
+            wiring(&[power[0], power[1], ("SIG", "GPIO0")])
+                .unwrap()
+                .knobs,
+            [("knob".into(), 0)]
+        );
+        assert!(wiring(&[power[0], power[1], ("SIG", "GPIO18")]).is_err());
     }
     #[test]
     fn lcd_routes_when_powered_and_reset_is_optional() {
