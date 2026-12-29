@@ -215,17 +215,22 @@ fn oled_glass(frame: Vec<u8>) -> gpui::Canvas<()> {
             window.paint_quad(gpui::fill(bounds, rgb(0x050a0f)));
             let sx = bounds.size.width / 128.;
             let sy = bounds.size.height / 64.;
+            // One rectangle per run of lit pixels in a row.
             for y in 0..64 {
-                for x in 0..128 {
-                    if frame[(y / 8) * 128 + x] & (1 << (y % 8)) != 0 {
+                let lit = |x: &usize| frame[(y / 8) * 128 + x] & (1 << (y % 8)) != 0;
+                let mut x = 0;
+                while x < 128 {
+                    let run = (x..128).take_while(lit).count();
+                    if run > 0 {
                         window.paint_quad(gpui::fill(
                             gpui::Bounds::new(
                                 bounds.origin + gpui::point(sx * x as f32, sy * y as f32),
-                                gpui::size(sx, sy),
+                                gpui::size(sx * run as f32, sy),
                             ),
                             rgb(0x7ceeff),
                         ));
                     }
+                    x += run + 1;
                 }
             }
         },

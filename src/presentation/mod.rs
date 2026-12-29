@@ -1,11 +1,12 @@
 use crate::{
-    application::{LayoutStore, Project, Simulator},
+    application::{LayoutStore, Project, SimulationEvent, Simulator},
     domain::Layout,
 };
 use gpui::{Context, prelude::*};
 mod components;
 mod history;
 mod part_shape;
+mod serial_log;
 mod view;
 mod window_frame;
 mod wire_menu;
@@ -45,8 +46,7 @@ pub struct Studio {
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     status: String,
-    serial: Vec<String>,
-    serial_scroll: gpui::ScrollHandle,
+    serial: serial_log::SerialLog,
 }
 impl Studio {
     pub fn new(
@@ -96,8 +96,7 @@ impl Studio {
             displays: Default::default(),
             lcds: Default::default(),
             status: "Ready".into(),
-            serial,
-            serial_scroll: gpui::ScrollHandle::new(),
+            serial: serial_log::SerialLog::new(serial),
         }
     }
     pub fn focus(&self, window: &mut gpui::Window) {
@@ -308,7 +307,7 @@ impl Studio {
             layout: self.layout.clone(),
             firmware: Some(self.firmware.clone()),
         }) {
-            Ok(()) => "Saved circuit.json".into(),
+            Ok(()) => String::from("Saved circuit.json"),
             Err(e) => format!("Save failed: {e}"),
         };
         self.serial.push(message);
@@ -329,7 +328,7 @@ impl Studio {
                 self.layout = project.layout;
                 self.selected = "board".into();
                 self.drag = None;
-                self.serial.push("Opened circuit.json".into());
+                self.serial.push("Opened circuit.json");
             }
             Err(e) => self.serial.push(format!("Open failed: {e}")),
         }
@@ -349,7 +348,7 @@ impl Studio {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.into_iter().next() {
                             if path.extension().and_then(|s| s.to_str()) != Some("bin") {
-                                v.serial.push("Select a merged .bin flash image".into());
+                                v.serial.push("Select a merged .bin flash image");
                             } else {
                                 v.stop(cx);
                                 v.firmware = path;
@@ -393,46 +392,39 @@ impl Studio {
         cx.notify();
         let generation = self.generation;
         cx.spawn(async move |view, cx| {
-            while let Ok(event) = rx.recv().await {
-                let led = event.led;
-                let line = event.serial;
-                let display = event.display;
-                if view
-                    .update(cx, |v, cx| {
-                        if v.generation != generation {
-                            return;
-                        }
-                        if let Some((id, frame)) = display {
-                            v.show_frame(id, frame, cx);
-                            v.status = "Running · ESP32-C6".into();
-                        }
-                        if let Some((id, brightness)) = led {
-                            v.leds.insert(id, brightness);
-                            v.status = "Running · ESP32-C6".into();
-                        }
-                        if !line.is_empty() {
-                            // Offsets are negative when scrolling down. Capture the old
-                            // bottom before the new line changes the content height.
-                            let follow = v.serial_scroll.offset().y
-                                + v.serial_scroll.max_offset().height
-                                <= gpui::px(2.);
-                            v.serial.push(line);
-                            if v.serial.len() > 500 {
-                                v.serial.remove(0);
-                            }
-                            if follow {
-                                v.serial_scroll.scroll_to_bottom();
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                {
+            while let Ok(first) = rx.recv().await {
+                let update = view.update(cx, |v, cx| {
+                    if v.generation != generation {
+                        return;
+                    }
+                    // Firmware may cause thousands of events a second, so take all that
+                    // are waiting at once.
+                    let waiting = std::iter::from_fn(|| rx.try_recv().ok());
+                    for event in std::iter::once(first).chain(waiting) {
+                        v.show_event(event, cx);
+                    }
+                    cx.notify();
+                });
+                if update.is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+    fn show_event(&mut self, event: SimulationEvent, cx: &mut Context<Self>) {
+        if event.display.is_some() || event.led.is_some() {
+            self.status = "Running · ESP32-C6".into();
+        }
+        if let Some((id, frame)) = event.display {
+            self.show_frame(id, frame, cx);
+        }
+        if let Some((id, brightness)) = event.led {
+            self.leds.insert(id, brightness);
+        }
+        if !event.serial.is_empty() {
+            self.serial.push(event.serial);
+        }
     }
     fn show_frame(&mut self, id: String, frame: Vec<u8>, cx: &mut Context<Self>) {
         let is_lcd = self

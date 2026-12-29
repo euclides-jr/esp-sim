@@ -25,7 +25,6 @@ impl Render for Studio {
         let wires = super::wires::render(self, cx);
         let menu = super::wire_menu::render(self, window, cx);
         let status = self.status.clone();
-        let logs = self.serial.clone();
         div()
             .relative()
             .key_context("Studio")
@@ -293,22 +292,7 @@ impl Render for Studio {
                     .gap_2()
                     .bg(rgb(0x171a20))
                     .child(label("SERIAL MONITOR", 0x9ba3b1))
-                    .child(
-                        div()
-                            .id("serial-output")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.serial_scroll)
-                            .children(logs.into_iter().map(|l| {
-                                div()
-                                    .flex_shrink_0()
-                                    .font_family("monospace")
-                                    .text_sm()
-                                    .text_color(rgb(0xa8dfbf))
-                                    .child(l)
-                            })),
-                    ),
+                    .child(self.serial.render(cx)),
             )
             .children(menu)
             .children(super::window_frame::resize_edges(window))
