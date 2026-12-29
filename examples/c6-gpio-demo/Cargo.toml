@@ -8,10 +8,6 @@ version = "0.1.0"
 name = "c6-gpio-demo"
 path = "src/bin/main.rs"
 
-[features]
-default = ["esp-emu-rc2"]
-esp-emu-rc2 = ["esp-hal/esp-emu-rc2"]
-
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32c6"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c6"] }
@@ -26,6 +22,3 @@ codegen-units = 1
 debug = 2
 lto = "fat"
 opt-level = "s"
-
-[patch.crates-io]
-esp-hal = { path = "../../vendor/esp-hal" }

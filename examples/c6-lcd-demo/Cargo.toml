@@ -12,10 +12,6 @@ path = "src/bin/main.rs"
 name = "test-card"
 path = "src/bin/test_card.rs"
 
-[features]
-default = ["esp-emu-rc2"]
-esp-emu-rc2 = ["esp-hal/esp-emu-rc2"]
-
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32c6", "unstable"] }
 embedded-hal = "1.0.0"
@@ -39,6 +35,3 @@ codegen-units = 1
 debug = 2
 lto = "fat"
 opt-level = "s"
-
-[patch.crates-io]
-esp-hal = { path = "../../vendor/esp-hal" }

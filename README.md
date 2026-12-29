@@ -6,7 +6,7 @@ Linux Wayland is the current desktop target.
 ## Development
 
 Install Rust stable, the `riscv32imac-unknown-none-elf` target, espflash, and
-esp-emu 1.0.0-rc2 with `--cosim-tcp` support. GPUI also needs your distribution's
+esp-emu 1.7.0 or newer. GPUI also needs your distribution's
 Wayland, xkbcommon (including xkbcommon-x11), fontconfig, FreeType, and Vulkan
 development/runtime libraries. This repository's `native-libs` symlinks work
 around missing xkbcommon development symlinks on the development machine;
@@ -42,7 +42,7 @@ restore it.
 The resulting `dist/esp-sim-linux-<architecture>-<profile>.tar.gz` includes the
 app, artwork/license files, demo firmware, and a fully wired starter circuit.
 Extract it and run `./run.sh`. esp-emu must be installed separately on PATH.
-The launcher checks its co-simulation capability. No Rust toolchain is needed
+The launcher checks that it is version 1.7.0 or newer. No Rust toolchain is needed
 at runtime; system graphics and shared libraries are still required. The
 archive targets the build machine's architecture and compatible Linux systems;
 it is not an AppImage or a cross-distribution static binary.
@@ -70,10 +70,8 @@ The demo firmware draws a mountain image, toggles the LED, reads the button,
 and prints sensor values in hundredths. GPIO3 is not a XIAO header pin; it is
 shown separately for compatibility with the original firmware fixture.
 
-The standalone firmware uses an optional, documented `esp-emu-rc2` compatibility
-patch in vendored esp-hal. Hardware builds should use `--no-default-features`.
-See `vendor/esp-hal/ESP-SIM-PATCH.md`. Resistors support digital series
-connectivity only; voltage/current and LED brightness are not simulated.
+The firmware uses the published esp-hal, so the same build runs in the simulator and
+on hardware. Resistors support digital series connectivity only; voltage/current and LED brightness are not simulated.
 
 ## Waveshare 3.5inch RPi LCD (F)
 

@@ -110,8 +110,6 @@ fn main() -> ! {
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.2.2/examples
 }
 
-// The fixture's esp-emu-rc2 feature enables a narrow HAL compatibility patch.
-// Hardware builds use --no-default-features for the upstream response checks.
 fn oled_write(i2c: &mut esp_hal::i2c::master::I2c<'_, esp_hal::Blocking>, data: &[u8]) -> bool {
     i2c.write(0x3cu8, data).is_ok()
 }

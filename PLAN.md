@@ -57,7 +57,7 @@ Use **ESP32-C6** firmware as the demo target. Initial documentation review indic
 
 The integration boundary should be a backend process adapter plus a co-simulation client: firmware image and chip config in; process status, console bytes, pin events, and device input commands out. Use the repository's `proto/esp_cosim.proto` and framing implementation as the source of truth rather than hand-maintaining message definitions. Keep the TCP listener on loopback.
 
-Feasibility is verified with esp-emu 1.0.0-rc2 and esp-hal 1.2.2. The Rust sample builds with esp-generate's project structure and is packaged by espflash. Force esp-println to UART for visible serial output.
+Feasibility was first verified with esp-emu 1.0.0-rc2 (1.7.0 is now the minimum) and esp-hal 1.2.2. The Rust sample builds with esp-generate's project structure and is packaged by espflash. Force esp-println to UART for visible serial output.
 
 ### 2. GPUI canvas prototype
 
@@ -92,7 +92,7 @@ A user can open a saved ESP32-C6 circuit, load firmware, watch a wired LED blink
 
 ## Verified C6 backend spike
 
-Validated with esp-emu 1.0.0-rc2 and esp-hal 1.2.2: firmware boots, UART prints `C6_DEMO_READY`, the Rust TCP probe observes GPIO2 toggles, and scheduled GPIO3 inputs produce `BUTTON:pressed` and `BUTTON:released`. Force `esp-println` to UART; its automatic transport otherwise hides app output in this setup. Build from the example directory so Cargo loads its target configuration.
+Validated with esp-emu 1.7.0 and esp-hal 1.2.2: firmware boots, UART prints `C6_DEMO_READY`, the Rust TCP probe observes GPIO2 toggles, and scheduled GPIO3 inputs produce `BUTTON:pressed` and `BUTTON:released`. Force `esp-println` to UART; its automatic transport otherwise hides app output in this setup. Build from the example directory so Cargo loads its target configuration.
 
 ```sh
 cd examples/c6-gpio-demo
@@ -123,7 +123,7 @@ Pin hit testing and interactive wire creation/removal are implemented: select tw
 
 Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22/D4 and SCL to GPIO23/D5. Restart simulation with the rebuilt bundled demo firmware. It sends a static mountain-and-sun image while continuing the LED/button loop. The display supports SSD1306 display power, inverse mode, address windows, page addressing, horizontal and vertical writes. Scrolling, orientation remap, and readback are not implemented. One display at fixed address 0x3C is supported. The canvas module outline is a native GPUI visualization.
 
-The firmware fixture uses a named `esp-emu-rc2` Cargo feature, enabled by default for this simulator example. RC2 delivers I2C transactions but leaves SR.RESP_REC clear. A vendored esp-hal 1.2.2 patch skips only that post-completion status check when the feature is enabled, allowing reads to reach the RX FIFO. NACK, arbitration, and timeout checks remain active. For hardware, build with `--no-default-features`. See `vendor/esp-hal/ESP-SIM-PATCH.md`. The application adapter sends normal protocol ACK/data replies. The previous fixture-level suppression of write errors has been removed.
+The firmware uses the published esp-hal 1.2.2. An earlier vendored patch worked around an I2C defect in esp-emu 1.0.0-rc2 (SR.RESP_REC stayed clear); esp-emu fixed it in 1.2.0, and the patch was removed when the minimum became 1.7.0. The application adapter sends normal protocol ACK/data replies.
 
 
 End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the bundled firmware, registers a display on GPIO22/23, and requires nonblank framebuffer updates, an exact match to the embedded image, and the firmware's OLED frame marker within six seconds. Stop any other simulation first because the adapter currently uses localhost port 5590.
@@ -166,7 +166,7 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 - Bound event queues and serial retention; coalesce display updates so bus traffic cannot stall the UI or grow memory without limit.
 - Add automated project migration/round-trip, connection validation, multi-component routing, bus peripheral, and emulator lifecycle checks. Maintain focused end-to-end firmware probes.
 - Verify optimized Linux release packaging, relocated resource loading, fresh-profile startup, dependency checks, and existing-project preservation. Validate x86_64 and aarch64 builds separately and document tested distributions.
-- Track the RC2/esp-hal compatibility patch: pin the tested backend/toolchain, check newer versions, and remove the workaround when verified unnecessary.
+- Pin the tested backend/toolchain and check newer esp-emu versions; 1.7.0 is the current minimum.
 
 Acceptance: repeated run/stop/reset and failure scenarios leave no orphan processes or stale UI state; automated checks pass; an optimized bundle launches and runs the complete demo outside the source checkout on each claimed platform.
 
