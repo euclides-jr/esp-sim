@@ -119,6 +119,12 @@ The presentation now renders the component collection through kind-specific artw
 
 Pin hit testing and interactive wire creation/removal are implemented: select two pins to connect or right-click a wire and choose Remove wire. Edits are validated and undoable; simulation stops before applying changes. Multiple LED/button instances now have independent IDs, routing, and state. The catalog adds unwired LEDs/buttons; Remove selected part removes the part and its connections, with undo/redo. LED fan-out is supported and buttons sharing a GPIO combine their pressed state. A fixed 220-ohm series resistor is implemented with Wokwi artwork and persistent pin connections. Digital routing traces series resistors without calculating voltage/current or brightness; resistive networks joining board pins are explicitly rejected as requiring an analog solver. OLED and sensor I2C co-simulation are implemented; the next priorities are reliability, broader multi-component support, catalog expansion, and chip bring-up below.
 
+## Parts run by esp-emu
+
+The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastructure/parts.rs` turns such components into a board file for `--cosim-board` and operates them over `--control-tcp`; everything else stays on the co-simulation socket, side by side on one chip. The knob's SIG must be on an ADC pin, which the domain checks because esp-emu refuses to start otherwise. Knob positions are session state, like sensor readings.
+
+The next parts to add this way are listed under [Remaining steps](#remaining-steps).
+
 ## SSD1306 OLED integration
 
 Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22/D4 and SCL to GPIO23/D5. Restart simulation with the rebuilt bundled demo firmware. It sends a static mountain-and-sun image while continuing the LED/button loop. The display supports SSD1306 display power, inverse mode, address windows, page addressing, horizontal and vertical writes. Scrolling, orientation remap, and readback are not implemented. One display at fixed address 0x3C is supported. The canvas module outline is a native GPUI visualization.
@@ -156,14 +162,37 @@ Command 2 registers stay locked until F0h C3h/96h, and COLMOD powers up as 18-bi
 
 The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and never overwrites an existing circuit. ESP_SIM_PROJECT_DIR selects another directory. A relocated aarch64 debug archive was extracted under /tmp and started on Wayland; startup circuit copying, resources, and process startup were checked. Release-profile packaging and other systems still need verification. See README.md for prerequisites and commands.
 
+## Remaining steps
+
+In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
+
+1. **External ADC (ADS1115) with a knob wired straight into it.** Make it a new example with its own circuit and firmware; the GPIO demo canvas is full. It needs board-file `net` wires numbered from 64, nets with no board pin in the domain model, artwork, saving, and a probe. Such nets can only join parts esp-emu runs itself, not parts on the co-simulation socket.
+2. **I2C switch (TCA9548A) with two SHT31s at the same address.** The sensors behind the switch must also be esp-emu parts, for the same reason.
+3. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED, SHT31, and LCD per circuit.
+4. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
+5. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
+6. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
+7. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+8. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+
+Smaller known gaps:
+
+- Turning a knob pauses when the pointer leaves the window.
+- Wires cannot be bent by hand.
+- The title bar has no minimize or close button, and only GNOME has been tested.
+- LCD touch (GT911), readback, and hardware scrolling are not simulated.
+- PWM brightness is tested with LEDC only, not MCPWM.
+- `examples/c6-gpio-demo` has one existing clippy warning (`chunks_exact`).
+
 ## Next development phase
 
 ### 7. Reliability and release readiness — immediate priority
 
 - Handle emulator startup failure, early exit, crash, port conflicts, failed registration, dropped connections, and malformed protocol frames. Show actionable errors and a correct simulation state in the UI.
-- Make Run/Stop/Reset idempotent, cancel startup retries and workers on stop, close sockets, reap processes, and prevent stale events or GPIO claims from surviving a session change.
+- Done: F7 is a real chip reset, stopping reaps esp-emu, and on Linux esp-emu also stops if the app crashes or is killed. `lifecycle_probe` covers this. Still to do: the same cleanup on other systems.
+- Keep Run/Stop/Reset idempotent, cancel startup retries and workers on stop, close sockets, reap processes, and prevent stale events or GPIO claims from surviving a session change.
 - Per-session ports are done: esp-emu picks one and the adapter reads it from its log. Define reconnect behavior explicitly; do not resume with stale pin or peripheral state.
-- Bound event queues and serial retention; coalesce display updates so bus traffic cannot stall the UI or grow memory without limit.
+- Serial retention is bounded and events are handled in batches. Check that event queues are bounded too, and keep display updates coalesced so bus traffic cannot stall the UI or grow memory without limit.
 - Add automated project migration/round-trip, connection validation, multi-component routing, bus peripheral, and emulator lifecycle checks. Maintain focused end-to-end firmware probes.
 - Verify optimized Linux release packaging, relocated resource loading, fresh-profile startup, dependency checks, and existing-project preservation. Validate x86_64 and aarch64 builds separately and document tested distributions.
 - Pin the tested backend/toolchain and check newer esp-emu versions; 1.7.0 is the current minimum.
@@ -214,4 +243,4 @@ Acceptance per chip: a desktop project loads compatible firmware, boots, blinks 
 
 ### Delivery order
 
-Stabilize lifecycle and regression checks first. Expand multi-component properties and bus routing next, then grow the catalog on those interfaces. Bring up S3, S31, and P4 as separate verified increments; do not block useful C6 improvements on all three targets being ready. Verify release bundles after each major expansion.
+[Remaining steps](#remaining-steps) has the current order. In general: expand multi-component properties and bus routing next, then grow the catalog on those interfaces. Bring up S3, S31, and P4 as separate verified increments; do not block useful C6 improvements on all three targets being ready. Verify release bundles after each major expansion.
