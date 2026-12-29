@@ -1,0 +1,44 @@
+[package]
+edition = "2024"
+name = "c6-lcd-demo"
+rust-version = "1.95"
+version = "0.1.0"
+
+[[bin]]
+name = "c6-lcd-demo"
+path = "src/bin/main.rs"
+
+[[bin]]
+name = "test-card"
+path = "src/bin/test_card.rs"
+
+[features]
+default = ["esp-emu-rc2"]
+esp-emu-rc2 = ["esp-hal/esp-emu-rc2"]
+
+[dependencies]
+esp-hal = { version = "~1.2.2", features = ["esp32c6", "unstable"] }
+embedded-hal = "1.0.0"
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c6"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32c6", "uart", "critical-section"] }
+critical-section = "1.2.0"
+embedded-graphics = "0.8.2"
+esp-alloc = { version = "0.11.0", features = ["esp32c6"] }
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "renderer-software", "libm", "unsafe-single-threaded"] }
+embedded-hal-bus = "0.3.0"
+mipidsi = "0.10.0"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"
+
+[patch.crates-io]
+esp-hal = { path = "../../vendor/esp-hal" }

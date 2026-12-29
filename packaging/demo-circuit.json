@@ -5,48 +5,48 @@
       "id": "board",
       "kind": "esp32c6",
       "position": [
-        160,
-        40
+        70,
+        30
       ]
     },
     {
       "id": "oled",
       "kind": "ssd1306",
       "position": [
-        500,
-        40
+        550,
+        30
       ]
     },
     {
       "id": "sensor",
       "kind": "sht31",
       "position": [
-        500,
-        280
+        572,
+        290
       ]
     },
     {
       "id": "led",
       "kind": "led",
       "position": [
-        340,
-        500
+        290,
+        470
       ]
     },
     {
       "id": "resistor",
       "kind": "resistor",
       "position": [
-        150,
-        520
+        80,
+        470
       ]
     },
     {
       "id": "button",
       "kind": "button",
       "position": [
-        500,
-        500
+        600,
+        540
       ]
     }
   ],

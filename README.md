@@ -26,7 +26,11 @@ The app loads `circuit.json` from the working directory. Ctrl+S saves; Ctrl+O
 reopens it. F5 runs, F6 stops, and F7 restarts the selected firmware. The Firmware
 button selects a merged C6 flash image. Middle-drag pans, wheel zooms, and parts
 can be dragged. Click two pin markers to wire them; right-click a wire to remove
-it. Ctrl+Z/Ctrl+Shift+Z undo/redo edits.
+it. Ctrl+Z/Ctrl+Shift+Z undo/redo edits. Wires route themselves
+around parts: each net has its own color (3V3 red, GND gray), a dot marks where a net
+branches, and a hop marks wires that cross without connecting. Drag the window edges or corners to resize
+it, drag the title bar to move it, and double-click the title bar to maximize or
+restore it.
 
 ## Linux bundle
 
@@ -70,6 +74,37 @@ The standalone firmware uses an optional, documented `esp-emu-rc2` compatibility
 patch in vendored esp-hal. Hardware builds should use `--no-default-features`.
 See `vendor/esp-hal/ESP-SIM-PATCH.md`. Resistors support digital series
 connectivity only; voltage/current and LED brightness are not simulated.
+
+## Waveshare 3.5inch RPi LCD (F)
+
+"Add 3.5 LCD (F)" places the 320×480 IPS panel with its ST7796S controller. Wire
+VCC→3V3 and GND→GND, then SCLK, MOSI, CS and DC to any GPIOs. RST is optional (the
+module pulls it up). BL must be driven high: the module pulls it low, so an unwired
+backlight stays dark.
+
+`examples/c6-lcd-demo` runs a small Slint stopwatch (`ui/app.slint`) through the
+`mipidsi` driver and includes a wired circuit (BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10, push button D9→GND). Hold the
+canvas button with the left mouse button; right-click latches it down. A press starts
+or stops the stopwatch and a one-second hold resets it:
+
+```sh
+cd examples/c6-lcd-demo
+cargo build --release --locked
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-lcd-demo target/c6-lcd-demo.bin
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/test-card target/test-card.bin
+../../target/debug/esp-sim   # after `cargo build --bin esp-sim` in the repository root
+```
+
+Write to the panel with write-only SPI (see `src/lcd.rs`). Full-duplex writes, such as
+esp-hal's `Spi::write`, also read, and the emulator pauses for an answer to each one:
+this app ran at about half of real time that way.
+
+As on the real panel, firmware must select BGR order and inverted colors, and flip
+horizontally (MADCTL MX, or SS in register B6h after unlocking it); otherwise colors
+or orientation look wrong. Touch (GT911), display readback, hardware scrolling,
+partial/idle modes, gamma, and PWM dimming levels are not simulated; one LCD per
+circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
+example's second binary, `test-card`.
 
 Stop any active simulation before running `cargo run --bin peripheral_probe`,
 which checks OLED image bytes and sensor readings with the real emulator.

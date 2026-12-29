@@ -1,4 +1,4 @@
-use super::*;
+use super::{wire_router::Side, *};
 use gpui::{IntoElement, Render, SharedString, Window, div, px, rgb};
 pub(super) fn label(t: impl Into<SharedString>, c: u32) -> impl IntoElement {
     div().text_sm().text_color(rgb(c)).child(t.into())
@@ -22,7 +22,7 @@ pub(super) fn btn(
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let z = self.zoom;
-        let (pan_x, pan_y) = self.pan;
+        let wires = super::wires::render(self, cx);
         let menu = super::wire_menu::render(self, window, cx);
         let status = self.status.clone();
         let logs = self.serial.clone();
@@ -32,9 +32,14 @@ impl Render for Studio {
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, _, cx| v.move_pointer(e, cx)))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, _, _| {
+                cx.listener(|v, _, _, cx| {
                     v.drag = None;
+                    v.release_held_button(cx);
                 }),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|v, _, _, cx| v.release_held_button(cx)),
             )
             .on_mouse_up(
                 gpui::MouseButton::Middle,
@@ -72,12 +77,19 @@ impl Render for Studio {
                     .justify_between()
                     .px_4()
                     .bg(rgb(0x191c22))
+                    .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
+                        super::window_frame::title_bar_pressed(event, window)
+                    })
                     .child("ESP Studio")
                     .child(label(status, 0x93d7b1))
                     .child(
                         div()
                             .flex()
                             .gap_2()
+                            // Pressing a button must not start a window move.
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
                             .child(btn("Firmware…", 0x343943, |v, c| v.choose_firmware(c), cx))
                             .child(btn("Run · F5", 0x225c47, |v, c| v.run(c), cx))
                             .child(btn("Stop · F6", 0x343943, |v, c| v.stop(c), cx))
@@ -100,6 +112,12 @@ impl Render for Studio {
                                 "Add SHT31",
                                 0x343943,
                                 |v, c| v.add_part(crate::domain::PartKind::Sht31, c),
+                                cx,
+                            ))
+                            .child(btn(
+                                "Add 3.5 LCD (F)",
+                                0x343943,
+                                |v, c| v.add_part(crate::domain::PartKind::WaveshareLcd35F, c),
                                 cx,
                             ))
                             .child(btn(
@@ -156,88 +174,20 @@ impl Render for Studio {
                                 }
                                 cx.notify();
                             }))
-                            .children(self.layout.connections.iter().enumerate().filter_map(
-                                |(index, connection)| {
-                                    let from = pin_position(&self.layout, &connection.from)?;
-                                    let to = pin_position(&self.layout, &connection.to)?;
-                                    let color = if connection.from.pin == "GND"
-                                        || connection.to.pin == "GND"
-                                    {
-                                        0x969da8
-                                    } else {
-                                        0x65ce91
-                                    };
-                                    Some(
-                                        gpui::deferred(wire(
-                                            from,
-                                            to,
-                                            z,
-                                            (pan_x, pan_y),
-                                            color,
-                                            index,
-                                            cx,
-                                        ))
-                                        .with_priority(1),
-                                    )
-                                },
-                            ))
+                            // Painted in order, so wires cover components and pins cover wires.
                             .children(
                                 self.layout
                                     .components
                                     .iter()
                                     .map(|part| super::components::render(self, part, cx)),
                             )
-                            .children(
-                                self.layout
-                                    .components
+                            .children(wires)
+                            .children(self.layout.components.iter().flat_map(|part| {
+                                part.kind
+                                    .pins()
                                     .iter()
-                                    .flat_map(|part| {
-                                        part.kind.pins().iter().map(move |pin| {
-                                            crate::domain::PinRef {
-                                                component: part.id.clone(),
-                                                pin: (*pin).into(),
-                                            }
-                                        })
-                                    })
-                                    .filter_map(|pin| {
-                                        let position = pin_position(&self.layout, &pin)?;
-                                        let active = self
-                                            .pending_pin
-                                            .as_ref()
-                                            .map(|p| {
-                                                p.component == pin.component && p.pin == pin.pin
-                                            })
-                                            .unwrap_or(false);
-                                        Some(
-                                            gpui::deferred(pin_marker(
-                                                position,
-                                                z,
-                                                (pan_x, pan_y),
-                                                self.layout
-                                                    .components
-                                                    .iter()
-                                                    .find(|p| p.id == pin.component)
-                                                    .map(|part| {
-                                                        if part.kind
-                                                            == crate::domain::PartKind::Board
-                                                        {
-                                                            position.0 < part.position.0 + 125.
-                                                        } else {
-                                                            pin.pin == "C" || pin.pin == "1"
-                                                            || (part.kind
-                                                                == crate::domain::PartKind::Button
-                                                                && pin.pin == "A")
-                                                        }
-                                                    })
-                                                    .unwrap_or(false),
-                                                pin,
-                                                active,
-                                                cx,
-                                            ))
-                                            .with_priority(2),
-                                        )
-                                    }),
-                            ),
+                                    .filter_map(|pin| self.pin_marker(part, pin, cx))
+                            })),
                     )
                     .child(
                         div()
@@ -298,13 +248,18 @@ impl Render for Studio {
                                     p.id == self.selected
                                         && p.kind == crate::domain::PartKind::Button
                                 }) {
-                                    "Push button · A / B"
+                                    "Push button · A / B · hold to press, right-click to latch"
                                 } else {
                                     if self.layout.components.iter().any(|p| {
                                         p.id == self.selected
                                             && p.kind == crate::domain::PartKind::Resistor
                                     }) {
                                         "220 Ω · series connectivity only; no analog current model"
+                                    } else if self.layout.components.iter().any(|p| {
+                                        p.id == self.selected
+                                            && p.kind == crate::domain::PartKind::WaveshareLcd35F
+                                    }) {
+                                        "320×480 ST7796S over SPI · touch not simulated"
                                     } else {
                                         "XIAO ESP32C6 · esp-hal firmware"
                                     }
@@ -356,160 +311,69 @@ impl Render for Studio {
                     ),
             )
             .children(menu)
+            .children(super::window_frame::resize_edges(window))
     }
 }
 
-fn wire(
-    from: (f32, f32),
-    to: (f32, f32),
-    zoom: f32,
-    pan: (f32, f32),
-    color: u32,
-    index: usize,
-    cx: &Context<Studio>,
-) -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(0.))
-        .left(px(0.))
-        .child(
+impl Studio {
+    /// A clickable pin on the edge of a part, with its label just inside.
+    fn pin_marker(
+        &self,
+        part: &crate::domain::Component,
+        name: &'static str,
+        cx: &Context<Studio>,
+    ) -> Option<impl IntoElement + use<>> {
+        const SIZE: f32 = 12.;
+        const LABEL: f32 = 120.;
+        let z = self.zoom;
+        let terminal = super::part_shape::terminal(part, name)?;
+        let pin = crate::domain::PinRef {
+            component: part.id.clone(),
+            pin: name.into(),
+        };
+        let active = self.pending_pin.as_ref() == Some(&pin);
+        let size = (SIZE * z).max(8.);
+        let (align, left, top) = match terminal.side {
+            Side::Left => (gpui::TextAlign::Left, 11., -8.),
+            Side::Right => (gpui::TextAlign::Right, -11. - LABEL, -8.),
+            Side::Bottom => (gpui::TextAlign::Center, -LABEL / 2., -25.),
+        };
+        let label = div()
+            .absolute()
+            // From the marker's own corner to its center, then to the label.
+            .left(px(size / 2. + left * z))
+            .top(px(size / 2. + top * z))
+            .w(px(LABEL * z))
+            .whitespace_nowrap()
+            .text_align(align)
+            .text_size(px(11. * z))
+            .line_height(px(16. * z))
+            .text_color(rgb(0xc3cad5))
+            .child(super::part_shape::label(part.kind, name));
+        Some(
             div()
                 .absolute()
-                .left(px(from.0.min(to.0) * zoom + pan.0))
-                .top(px(from.1 * zoom + pan.1))
-                .w(px((from.0 - to.0).abs() * zoom + 2.))
-                .h(px(6.))
+                .left(px(terminal.at.0 * z + self.pan.0 - size / 2.))
+                .top(px(terminal.at.1 * z + self.pan.1 - size / 2.))
+                .size(px(size))
+                .child(label)
                 .child(
                     div()
-                        .absolute()
-                        .top(px(2.))
-                        .w_full()
-                        .h(px(2.))
-                        .bg(rgb(color)),
-                )
-                .id(("wire-h", index))
-                .cursor_pointer()
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        v.wire_menu = Some((index, e.position));
-                        cx.notify();
-                    }),
+                        .id(SharedString::from(format!("pin-{}-{name}", part.id)))
+                        .size_full()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(0xe6e8ec))
+                        .bg(rgb(if active { 0xe9c46a } else { 0x3883b5 }))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.click_pin(pin.clone(), cx);
+                            }),
+                        ),
                 ),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(to.0 * zoom + pan.0))
-                .top(px(from.1.min(to.1) * zoom + pan.1))
-                .w(px(6.))
-                .h(px((from.1 - to.1).abs() * zoom + 2.))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(2.))
-                        .h_full()
-                        .w(px(2.))
-                        .bg(rgb(color)),
-                )
-                .id(("wire-v", index))
-                .cursor_pointer()
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        v.wire_menu = Some((index, e.position));
-                        cx.notify();
-                    }),
-                ),
-        )
-}
-
-fn pin_marker(
-    position: (f32, f32),
-    zoom: f32,
-    pan: (f32, f32),
-    label_left: bool,
-    pin: crate::domain::PinRef,
-    active: bool,
-    cx: &Context<Studio>,
-) -> impl IntoElement {
-    let pin_label = if pin.component == "board" {
-        super::board_pins::label(&pin.pin)
-    } else {
-        pin.pin.clone()
-    };
-    div()
-        .absolute()
-        .left(px(position.0 * zoom + pan.0 - 7.))
-        .top(px(position.1 * zoom + pan.1 - 7.))
-        .size(px(14.))
-        .rounded_full()
-        .border_2()
-        .border_color(rgb(0xe6e8ec))
-        .bg(rgb(if active { 0xe9c46a } else { 0x3883b5 }))
-        .cursor_pointer()
-        .id(gpui::SharedString::from(format!(
-            "pin-{}-{}",
-            pin.component, pin.pin
-        )))
-        .child(
-            div()
-                .absolute()
-                .left(px(if label_left { -151. } else { 17. }))
-                .w(px(148.))
-                .whitespace_nowrap()
-                .text_align(if label_left {
-                    gpui::TextAlign::Right
-                } else {
-                    gpui::TextAlign::Left
-                })
-                .top(px(-3.))
-                .text_xs()
-                .text_color(rgb(0xe6e8ec))
-                .child(pin_label),
-        )
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |v, _, _, cx| {
-                cx.stop_propagation();
-                v.click_pin(pin.clone(), cx);
-            }),
-        )
-}
-
-fn pin_position(layout: &crate::domain::Layout, pin: &crate::domain::PinRef) -> Option<(f32, f32)> {
-    let part = layout.components.iter().find(|p| p.id == pin.component)?;
-    let (x, y) = part.position;
-    match part.kind {
-        crate::domain::PartKind::Board => Some(super::board_pins::position((x, y), &pin.pin)),
-        crate::domain::PartKind::Led => {
-            Some((x + if pin.pin == "A" { 65. } else { 45. }, y + 110.))
-        }
-        crate::domain::PartKind::Sht31 => Some((
-            x + match pin.pin.as_str() {
-                "GND" => 20.,
-                "VCC" => 80.,
-                "SCL" => 150.,
-                _ => 220.,
-            },
-            y + 180.,
-        )),
-        crate::domain::PartKind::Oled => Some((
-            x + match pin.pin.as_str() {
-                "GND" => 32.,
-                "VCC" => 100.,
-                "SCL" => 180.,
-                _ => 250.,
-            },
-            y + 195.,
-        )),
-        crate::domain::PartKind::Resistor => {
-            Some((x + if pin.pin == "1" { 10. } else { 140. }, y + 28.))
-        }
-        crate::domain::PartKind::Button => {
-            Some((x + if pin.pin == "A" { 0. } else { 110. }, y + 65.))
-        }
     }
 }

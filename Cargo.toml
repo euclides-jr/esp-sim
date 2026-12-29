@@ -7,8 +7,14 @@ edition = "2024"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-channel = "2"
+# Same version gpui uses; its RenderImage takes image frames.
+image = { version = "0.25", default-features = false }
 gpui = { version = "0.2.2", default-features = false, features = ["wayland"] }
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
 
+
+# Wire routing runs on every step of a drag; keep it fast in development builds.
+[profile.dev.package.esp-sim]
+opt-level = 2

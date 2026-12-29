@@ -28,14 +28,14 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
             .fold(0, |mask, (_, pin)| mask | (1u64 << pin)),
         &mut gpio,
     );
-    fld(
-        2,
-        wiring
-            .leds
-            .iter()
-            .fold(0, |mask, (_, pin)| mask | (1u64 << pin)),
-        &mut gpio,
-    );
+    let watched = wiring
+        .lcds
+        .iter()
+        .flat_map(|lcd| [lcd.rst, lcd.bl])
+        .flatten()
+        .chain(wiring.leds.iter().map(|(_, pin)| *pin))
+        .fold(0, |mask, pin| mask | (1u64 << pin));
+    fld(2, watched, &mut gpio);
     let mut claim = vec![];
     bytes(1, &gpio, &mut claim);
     let mut reg = vec![];
@@ -56,6 +56,15 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
         bytes(2, &i2c, &mut claim);
         bytes(3, &claim, &mut reg);
     }
+    for lcd in &wiring.lcds {
+        let mut spi = vec![];
+        fld(1, lcd.cs as u64, &mut spi);
+        fld(2, lcd.sclk as u64, &mut spi);
+        fld(3, lcd.mosi as u64, &mut spi);
+        let mut claim = vec![];
+        bytes(3, &spi, &mut claim);
+        bytes(3, &claim, &mut reg);
+    }
     let mut msg = vec![];
     bytes(4, &reg, &mut msg);
     send(s, &msg)?;
@@ -66,8 +75,11 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
     Ok(nested(&ack, 5).and_then(|a| scalar(a, 7)).unwrap_or(0))
 }
 pub(super) fn send(s: &mut TcpStream, b: &[u8]) -> io::Result<()> {
-    s.write_all(&(b.len() as u32).to_le_bytes())?;
-    s.write_all(b)
+    // One write per frame: the emulated bus waits for each reply, and a split header
+    // costs a delayed-ACK round trip (about 40 ms) every time.
+    let mut frame = (b.len() as u32).to_le_bytes().to_vec();
+    frame.extend_from_slice(b);
+    s.write_all(&frame)
 }
 pub(super) fn read_frame(s: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
     let mut h = [0; 4];
@@ -156,6 +168,10 @@ pub(super) fn nested(b: &[u8], want: u32) -> Option<&[u8]> {
     }
     None
 }
+/// The first value of a packed repeated integer field.
+pub(super) fn first_packed(b: &[u8]) -> Option<u64> {
+    take_varint(b, &mut 0)
+}
 fn take_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut v = 0;
     for shift in (0..64).step_by(7) {
@@ -169,8 +185,15 @@ fn take_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     None
 }
 
-pub(super) fn i2c_reply(
+/// `BusOp` of a reply: the kind of transaction it answers.
+#[derive(Clone, Copy)]
+pub(super) enum Bus {
+    I2c = 1,
+    Spi = 2,
+}
+pub(super) fn bus_reply(
     s: &mut TcpStream,
+    bus: Bus,
     correlation: u64,
     ack: bool,
     data: &[u8],
@@ -179,7 +202,7 @@ pub(super) fn i2c_reply(
     fld(1, correlation, &mut reply);
     fld(2, ack as u64, &mut reply);
     bytes(3, data, &mut reply);
-    fld(4, 1, &mut reply);
+    fld(4, bus as u64, &mut reply);
     let mut msg = vec![];
     bytes(8, &reply, &mut msg);
     send(s, &msg)

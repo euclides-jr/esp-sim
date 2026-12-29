@@ -1,0 +1,80 @@
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <color> accent;
+    background: #1b2330;
+    border-radius: 12px;
+    Rectangle { x: 14px; y: 16px; width: 24px; height: 4px; background: root.accent; }
+    Text { x: 14px; y: 30px; text: root.title; color: #8b98ab; font-size: 14px; }
+    Text { x: 14px; y: 52px; text: root.value; color: white; font-size: 24px; }
+}
+
+export component App inherits Window {
+    in property <int> tenths;
+    in property <bool> running;
+    in property <bool> pressed;
+    in property <int> presses;
+    in property <int> free-heap-kb;
+    property <int> seconds: floor(root.tenths / 10);
+    width: 320px;
+    height: 480px;
+    background: #0e131b;
+
+    pure function two(n: int) -> string { return n < 10 ? "0" + n : n; }
+
+    Text { x: 20px; y: 24px; text: "Slint stopwatch"; color: white; font-size: 24px; }
+    Text { x: 20px; y: 58px; text: "ESP32-C6 · ST7796S"; color: #8b98ab; font-size: 14px; }
+
+    Rectangle {
+        x: 20px; y: 96px; width: 280px; height: 180px;
+        background: #1b2330;
+        border-radius: 12px;
+        Text {
+            y: 20px;
+            text: root.running ? "Running" : root.tenths > 0 ? "Paused" : "Ready";
+            color: root.running ? #35c2a5 : #8b98ab;
+            font-size: 14px;
+        }
+        // Left-aligned at a fixed place so the digits do not shift as they change.
+        Text {
+            x: 44px; y: 44px;
+            text: two(floor(root.seconds / 60)) + ":" + two(mod(root.seconds, 60)) + "." + mod(root.tenths, 10);
+            color: white;
+            font-size: 56px;
+        }
+        Rectangle {
+            x: 20px; y: 142px; width: 240px; height: 10px;
+            background: #2b3647;
+            border-radius: 5px;
+            Rectangle {
+                x: 0px;
+                width: max(10px, parent.width * mod(root.tenths, 600) / 599);
+                background: #35c2a5;
+                border-radius: 5px;
+            }
+        }
+    }
+
+    Card {
+        x: 20px; y: 290px; width: 134px; height: 96px;
+        title: "Presses"; value: root.presses; accent: #f0a848;
+    }
+    Card {
+        x: 166px; y: 290px; width: 134px; height: 96px;
+        title: "Free heap"; value: root.free-heap-kb + " KB"; accent: #5b9df5;
+    }
+
+    Rectangle {
+        x: 20px; y: 402px; width: 280px; height: 58px;
+        border-radius: 12px;
+        background: root.pressed ? #35c2a5 : #2b3647;
+        animate background { duration: 120ms; }
+        Text {
+            y: 9px;
+            text: root.running ? "Press to stop" : "Press to start";
+            color: white;
+            font-size: 18px;
+        }
+        Text { y: 34px; text: "Hold to reset"; color: root.pressed ? white : #8b98ab; font-size: 14px; }
+    }
+}

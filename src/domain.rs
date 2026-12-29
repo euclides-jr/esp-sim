@@ -2,6 +2,8 @@
 pub mod sht31;
 #[path = "domain/ssd1306.rs"]
 pub mod ssd1306;
+#[path = "domain/st77xx.rs"]
+pub mod st77xx;
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,7 @@ pub enum PartKind {
     Resistor,
     Oled,
     Sht31,
+    WaveshareLcd35F,
 }
 impl PartKind {
     pub fn pins(self) -> &'static [&'static str] {
@@ -24,26 +27,27 @@ impl PartKind {
             Self::Button => &["A", "B"],
             Self::Resistor => &["1", "2"],
             Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
+            Self::WaveshareLcd35F => &["VCC", "GND", "MOSI", "SCLK", "CS", "DC", "RST", "BL"],
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Component {
     pub id: String,
     pub kind: PartKind,
     pub position: (f32, f32),
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct PinRef {
     pub component: String,
     pub pin: String,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Connection {
     pub from: PinRef,
     pub to: PinRef,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Layout {
     pub components: Vec<Component>,
     pub connections: Vec<Connection>,
@@ -52,8 +56,8 @@ impl Default for Layout {
     fn default() -> Self {
         let components = [
             ("board", PartKind::Board, (80., 100.)),
-            ("led", PartKind::Led, (500., 180.)),
-            ("button", PartKind::Button, (500., 360.)),
+            ("led", PartKind::Led, (540., 140.)),
+            ("button", PartKind::Button, (540., 360.)),
         ]
         .into_iter()
         .map(|(id, kind, position)| Component {
@@ -151,14 +155,44 @@ pub struct DisplayRoute {
     pub scl: u8,
     pub sda: u8,
 }
+/// A write-only SPI panel. The module has pull resistors on RST and BL, so both are optional.
+#[derive(Clone, Default)]
+pub struct SpiDisplayRoute {
+    pub id: String,
+    pub sclk: u8,
+    pub mosi: u8,
+    pub cs: u8,
+    pub dc: u8,
+    pub rst: Option<u8>,
+    pub bl: Option<u8>,
+}
 #[derive(Clone, Default)]
 pub struct Wiring {
+    pub lcds: Vec<SpiDisplayRoute>,
     pub displays: Vec<DisplayRoute>,
     pub sensors: Vec<DisplayRoute>,
     pub leds: Vec<(String, u8)>,
     pub buttons: Vec<(String, u8)>,
 }
 impl Layout {
+    /// The net each connection belongs to: wires joined at a pin share a number.
+    pub fn nets(&self) -> Vec<usize> {
+        let mut nets: Vec<usize> = (0..self.connections.len()).collect();
+        for (i, wire) in self.connections.iter().enumerate() {
+            for (j, other) in self.connections[..i].iter().enumerate() {
+                let joined = [&wire.from, &wire.to]
+                    .iter()
+                    .any(|pin| **pin == other.from || **pin == other.to);
+                if joined && nets[i] != nets[j] {
+                    let (old, new) = (nets[i].max(nets[j]), nets[i].min(nets[j]));
+                    nets.iter_mut()
+                        .filter(|net| **net == old)
+                        .for_each(|net| *net = new);
+                }
+            }
+        }
+        nets
+    }
     fn connected_pins(
         &self,
         start: (&str, &str),
@@ -241,6 +275,12 @@ impl Layout {
             self.connected_pins((id, pin), true)
                 .contains(&("board".into(), "GND".into()))
         };
+        let powered = |id: &str| {
+            grounded(id, "GND")
+                && self
+                    .connected_pins((id, "VCC"), false)
+                    .contains(&("board".into(), "3V3".into()))
+        };
         let mut wiring = Wiring::default();
         for part in &self.components {
             match part.kind {
@@ -298,6 +338,34 @@ impl Layout {
                         });
                     }
                 }
+                PartKind::WaveshareLcd35F if powered(&part.id) => {
+                    let pin = |name| gpio(&part.id, name);
+                    if let (Some(sclk), Some(mosi), Some(cs), Some(dc)) =
+                        (pin("SCLK"), pin("MOSI"), pin("CS"), pin("DC"))
+                    {
+                        let (rst, bl) = (pin("RST"), pin("BL"));
+                        let mut used = HashSet::new();
+                        if ![Some(sclk), Some(mosi), Some(cs), Some(dc), rst, bl]
+                            .into_iter()
+                            .flatten()
+                            .all(|gpio| used.insert(gpio))
+                        {
+                            return Err("LCD signals must use different GPIOs".into());
+                        }
+                        if !wiring.lcds.is_empty() {
+                            return Err("Only one SPI LCD is currently supported".into());
+                        }
+                        wiring.lcds.push(SpiDisplayRoute {
+                            id: part.id.clone(),
+                            sclk,
+                            mosi,
+                            cs,
+                            dc,
+                            rst,
+                            bl,
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -340,6 +408,49 @@ mod tests {
         assert_eq!(wiring.sensors.len(), 1);
         assert_eq!(wiring.sensors[0].sda, 22);
         assert_eq!(wiring.sensors[0].scl, 23);
+    }
+    #[test]
+    fn lcd_routes_when_powered_and_reset_is_optional() {
+        let mut layout = Layout::default();
+        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout.connections.clear();
+        layout.components.push(Component {
+            id: "lcd".into(),
+            kind: PartKind::WaveshareLcd35F,
+            position: (0., 0.),
+        });
+        let wire = |pin: &str, board_pin: &str| Connection {
+            from: PinRef {
+                component: "lcd".into(),
+                pin: pin.into(),
+            },
+            to: PinRef {
+                component: "board".into(),
+                pin: board_pin.into(),
+            },
+        };
+        for (pin, board_pin) in [
+            ("GND", "GND"),
+            ("SCLK", "GPIO19"),
+            ("MOSI", "GPIO18"),
+            ("CS", "GPIO1"),
+            ("DC", "GPIO21"),
+            ("BL", "GPIO0"),
+        ] {
+            layout.connections.push(wire(pin, board_pin));
+        }
+        assert!(layout.wiring().unwrap().lcds.is_empty());
+        layout.connections.push(wire("VCC", "3V3"));
+        let lcd = layout.wiring().unwrap().lcds.remove(0);
+        assert_eq!((lcd.sclk, lcd.mosi, lcd.cs, lcd.dc), (19, 18, 1, 21));
+        assert_eq!((lcd.rst, lcd.bl), (None, Some(0)));
+        layout.connections.push(wire("RST", "GPIO21"));
+        assert!(layout.wiring().is_err());
+    }
+    #[test]
+    fn wires_sharing_a_pin_are_one_net() {
+        // LED and button both return to GND; their signal wires stay separate.
+        assert_eq!(Layout::default().nets(), vec![0, 1, 2, 1]);
     }
     #[test]
     fn series_resistor_preserves_led_routing() {

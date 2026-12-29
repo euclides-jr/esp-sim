@@ -3,11 +3,14 @@ use crate::{
     domain::Layout,
 };
 use gpui::{Context, prelude::*};
-mod board_pins;
 mod components;
 mod history;
+mod part_shape;
 mod view;
+mod window_frame;
 mod wire_menu;
+mod wire_router;
+mod wires;
 gpui::actions!(
     studio,
     [Run, Stop, Reset, SaveLayout, OpenLayout, Undo, Redo]
@@ -29,7 +32,10 @@ pub struct Studio {
     simulator: Box<dyn Simulator>,
     store: Box<dyn LayoutStore>,
     pressed: std::collections::HashSet<String>,
+    /// The button held down by the mouse; a latched one stays pressed without it.
+    held_button: Option<String>,
     layout: Layout,
+    wires: wires::WireCache,
     history: history::LayoutHistory,
     focus: gpui::FocusHandle,
     zoom: f32,
@@ -37,6 +43,7 @@ pub struct Studio {
     selected: String,
     leds: std::collections::HashMap<String, bool>,
     displays: std::collections::HashMap<String, Vec<u8>>,
+    lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     status: String,
     serial: Vec<String>,
     serial_scroll: gpui::ScrollHandle,
@@ -77,14 +84,17 @@ impl Studio {
             simulator,
             store,
             layout,
+            wires: Default::default(),
             history: history::LayoutHistory::default(),
             focus: cx.focus_handle(),
             pressed: Default::default(),
+            held_button: None,
             zoom: 1.,
             pan: (0., 0.),
             selected: "board".into(),
             leds: Default::default(),
             displays: Default::default(),
+            lcds: Default::default(),
             status: "Ready".into(),
             serial,
             serial_scroll: gpui::ScrollHandle::new(),
@@ -206,8 +216,21 @@ impl Studio {
         position.1 += delta.1;
         cx.notify();
     }
-    fn toggle_button(&mut self, id: &str, cx: &mut Context<Self>) {
-        let pressed = !self.pressed.contains(id);
+    fn hold_button(&mut self, id: String, cx: &mut Context<Self>) {
+        self.set_button(&id, true, cx);
+        self.held_button = Some(id);
+    }
+    fn release_held_button(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.held_button.take()
+            && self.pressed.contains(&id)
+        {
+            self.set_button(&id, false, cx);
+        }
+    }
+    fn latch_button(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.set_button(id, !self.pressed.contains(id), cx);
+    }
+    fn set_button(&mut self, id: &str, pressed: bool, cx: &mut Context<Self>) {
         match self.simulator.set_button(id, pressed) {
             Ok(()) => {
                 if pressed {
@@ -240,6 +263,7 @@ impl Studio {
             crate::domain::PartKind::Resistor => "resistor",
             crate::domain::PartKind::Oled => "oled",
             crate::domain::PartKind::Sht31 => "sensor",
+            crate::domain::PartKind::WaveshareLcd35F => "lcd",
             _ => "button",
         };
         let mut number = 1;
@@ -356,7 +380,7 @@ impl Studio {
             }
         };
         self.leds.clear();
-        self.displays.clear();
+        self.clear_displays(cx);
         let rx = match self.simulator.start(&self.firmware, wiring) {
             Ok(rx) => rx,
             Err(e) => {
@@ -379,7 +403,7 @@ impl Studio {
                             return;
                         }
                         if let Some((id, frame)) = display {
-                            v.displays.insert(id, frame);
+                            v.show_frame(id, frame, cx);
                             v.status = "Running · ESP32-C6".into();
                         }
                         if let Some((id, on)) = led {
@@ -410,13 +434,35 @@ impl Studio {
         })
         .detach();
     }
+    fn show_frame(&mut self, id: String, frame: Vec<u8>, cx: &mut Context<Self>) {
+        let is_lcd = self
+            .layout
+            .components
+            .iter()
+            .any(|p| p.id == id && p.kind == crate::domain::PartKind::WaveshareLcd35F);
+        if !is_lcd {
+            self.displays.insert(id, frame);
+        } else if let Some(image) = components::lcd_image(&frame) {
+            // Each frame is a new texture, so release the one it replaces.
+            if let Some(old) = self.lcds.insert(id, image) {
+                cx.drop_image(old, None);
+            }
+        }
+    }
+    fn clear_displays(&mut self, cx: &mut Context<Self>) {
+        self.displays.clear();
+        for (_, image) in self.lcds.drain() {
+            cx.drop_image(image, None);
+        }
+    }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.simulator.stop();
         self.pressed.clear();
+        self.held_button = None;
         self.leds.clear();
-        self.displays.clear();
+        self.clear_displays(cx);
         self.status = "Stopped".into();
         cx.notify();
     }

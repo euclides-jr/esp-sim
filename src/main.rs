@@ -2,7 +2,9 @@ mod application;
 mod domain;
 mod infrastructure;
 mod presentation;
-use gpui::{App, Application, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Application, Bounds, WindowBounds, WindowDecorations, WindowOptions, prelude::*, px, size,
+};
 use infrastructure::{emulator::EspEmulator, layout_store::JsonLayoutStore};
 use presentation::*;
 fn main() {
@@ -21,6 +23,8 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(b)),
+                window_decorations: Some(window_decorations()),
+                window_min_size: Some(size(px(900.), px(500.))),
                 ..Default::default()
             },
             move |window, cx| {
@@ -40,4 +44,16 @@ fn main() {
         .unwrap();
         cx.activate(true);
     });
+}
+
+/// GNOME on Wayland never draws window borders, and GPUI does not notice that the request
+/// went unanswered, so ask for our own there. Other desktops keep their native borders.
+fn window_decorations() -> WindowDecorations {
+    let gnome = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|name| name == "GNOME"));
+    if gnome {
+        WindowDecorations::Client
+    } else {
+        WindowDecorations::Server
+    }
 }

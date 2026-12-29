@@ -1,4 +1,4 @@
-use super::protocol::*;
+use super::{lcd::Lcd, protocol::*};
 use crate::application::{SimulationEvent, Simulator};
 use std::{
     io,
@@ -79,6 +79,7 @@ impl Simulator for EspEmulator {
                 ));
                 return;
             };
+            let _ = s.set_nodelay(true);
             let initial_levels = match register(&mut s, &wiring) {
                 Ok(levels) => levels,
                 Err(error) => {
@@ -97,6 +98,11 @@ impl Simulator for EspEmulator {
             *gpio.lock().unwrap() = s.try_clone().ok();
             let mut sensor = crate::domain::sht31::Sht31::default();
             let mut display = crate::domain::ssd1306::Ssd1306::default();
+            let mut lcds: Vec<_> = wiring
+                .lcds
+                .iter()
+                .map(|route| Lcd::new(route.clone(), initial_levels))
+                .collect();
             while let Ok((topic, payload)) = read_frame(&mut s) {
                 if let Some(request) = nested(&payload, 7) {
                     if let Some(transaction) = nested(request, 2) {
@@ -121,8 +127,22 @@ impl Simulator for EspEmulator {
                         } else {
                             (false, vec![])
                         };
-                        if i2c_reply(&mut s, scalar(request, 1).unwrap_or(0), ack, &data).is_err() {
+                        let id = scalar(request, 1).unwrap_or(0);
+                        if bus_reply(&mut s, Bus::I2c, id, ack, &data).is_err() {
                             return;
+                        }
+                    }
+                    if let Some(transfer) = nested(request, 3) {
+                        for lcd in &mut lcds {
+                            lcd.transfer(transfer);
+                        }
+                        // Writes need no answer. The panel has no MISO wire, so a read
+                        // is answered as an undriven line.
+                        if scalar(transfer, 4).unwrap_or(0) != 0 {
+                            let id = scalar(request, 1).unwrap_or(0);
+                            if bus_reply(&mut s, Bus::Spi, id, false, &[]).is_err() {
+                                return;
+                            }
                         }
                     }
                 }
@@ -132,6 +152,9 @@ impl Simulator for EspEmulator {
                 if let Some(gpio) = nested(&payload, 3) {
                     let pin = scalar(gpio, 1).unwrap_or(0) as u8;
                     let on = scalar(gpio, 2).unwrap_or(0) != 0;
+                    for lcd in &mut lcds {
+                        lcd.pin_changed(pin, on);
+                    }
                     for (id, led_pin) in &wiring.leds {
                         if *led_pin == pin
                             && tx
@@ -140,6 +163,16 @@ impl Simulator for EspEmulator {
                         {
                             return;
                         }
+                    }
+                }
+                // Clock messages keep arriving while the bus is idle, so the last
+                // write of a picture is always shown.
+                for (id, frame) in lcds.iter_mut().filter_map(Lcd::poll_frame) {
+                    if tx
+                        .send_blocking(SimulationEvent::display(id, frame))
+                        .is_err()
+                    {
+                        return;
                     }
                 }
             }

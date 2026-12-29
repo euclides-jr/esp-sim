@@ -136,6 +136,20 @@ Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Init
 
 `cargo run --bin peripheral_probe` verifies OLED image bytes and that the real C6 firmware reads a 30°C/60% sample over the same I2C bus. `cargo run --bin oled_probe` remains an OLED-only check. Model reference: https://admin.sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf . Sensor module artwork is a native GPUI representation.
 
+## Waveshare 3.5inch RPi LCD (F)
+
+`src/domain/st77xx.rs` models the ST77xx command set and frame memory; a `Panel` constant describes how one module's glass is bonded (size, BGR, inversion, mirroring), so another ST77xx module needs its own constant, part kind, and artwork. `src/infrastructure/lcd.rs` maps esp-emu SPI transfers onto it. D/C is read from the pin levels carried by each transfer. The claim names clock and MOSI pads as well as CS, because HALs that drive CS as a plain GPIO cannot be routed by CS alone. Frames are limited to about 30 per second.
+
+Command 2 registers stay locked until F0h C3h/96h, and COLMOD powers up as 18-bit, per the ST7796S datasheet. Panel bonding was inferred from Waveshare's two demos and has not been compared with a physical module. Supply is accepted on 3V3 as in Waveshare's ESP32-S3 wiring table; the XIAO 5V pin is not modeled.
+
+`cargo run --bin lcd_probe` runs the `mipidsi` ST7796 driver from the `test-card` binary in `examples/c6-lcd-demo` in the emulator and checks orientation, colors, and ongoing updates.
+
+## Wire routing
+
+`src/presentation/wire_router.rs` is pure geometry: part rectangles and pins in, polylines and junctions out. Each wire is an A* search over 10-unit lanes plus one lane per pin, as in JointJS's manhattan router. As in libavoid, bends, crossings, and sharing a lane with another net have a price; a net may join its own wires cheaply, which forms branches. Wires are then rerouted around each other for two more passes (one pass in total while dragging). Junctions follow KiCad: a dot only where three or more branches of a net meet. No code was copied from these projects. Parts are expensive rather than impassable, so overlapping parts still get wires.
+
+`src/presentation/part_shape.rs` holds part sizes and pins. Keep pins on an edge with labels inside, so wires never cross a part or its text. Routes are derived from the layout and are not saved; users cannot yet place bends by hand.
+
 ## Linux packaging
 
 `scripts/package-linux.sh` builds an optimized app and firmware, then packages binaries, assets and attribution, firmware, a complete starter circuit, and `run.sh` into a Linux architecture-specific tarball. `--debug` makes a development bundle. esp-emu is an external runtime dependency, checked by the launcher. Resources resolve beside the installed binary (or via ESP_SIM_RESOURCE_DIR); presentation receives its asset path from the composition root.
