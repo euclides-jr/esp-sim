@@ -1,10 +1,10 @@
 {
   "version": 2,
-  "firmware": "target/c6-lcd-demo.bin",
+  "firmware": "target/s3-lcd-demo.bin",
   "components": [
     {
       "id": "board",
-      "kind": "esp32c6",
+      "kind": "xiao-esp32s3",
       "position": [
         50,
         50
@@ -55,7 +55,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO18"
+        "pin": "GPIO9"
       }
     },
     {
@@ -65,7 +65,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO19"
+        "pin": "GPIO7"
       }
     },
     {
@@ -75,7 +75,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO1"
+        "pin": "GPIO2"
       }
     },
     {
@@ -85,7 +85,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO21"
+        "pin": "GPIO4"
       }
     },
     {
@@ -95,7 +95,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO2"
+        "pin": "GPIO3"
       }
     },
     {
@@ -105,7 +105,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO0"
+        "pin": "GPIO1"
       }
     },
     {
@@ -115,7 +115,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO20"
+        "pin": "GPIO8"
       }
     },
     {

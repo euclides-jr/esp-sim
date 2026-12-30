@@ -158,7 +158,7 @@ Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Init
 
 Command 2 registers stay locked until F0h C3h/96h, and COLMOD powers up as 18-bit, per the ST7796S datasheet. Panel bonding was inferred from Waveshare's two demos and has not been compared with a physical module. Supply is accepted on 3V3 as in Waveshare's ESP32-S3 wiring table; the XIAO 5V pin is not modeled.
 
-`cargo run --bin lcd_probe` runs the `mipidsi` ST7796 driver from the `test-card` binary in `examples/c6-lcd-demo` in the emulator and checks orientation, colors, and ongoing updates.
+`cargo run --bin lcd_probe` runs the `mipidsi` ST7796 driver from the `test-card` binary in `examples/s3-lcd-demo` in the emulator and checks orientation, colors, and ongoing updates.
 
 Several panels can share every signal except CS. A transfer names only a chip-select slot, not a pin, so each panel has its own co-simulation connection (`lcd::attach`), and esp-emu sends it the transfers of the CS pin it claimed. `cargo run --bin displays_probe` checks two LCDs and two OLEDs with the `four-displays` binary, which drives CS as a GPIO; chip selects driven by the SPI controller are not tested with several panels.
 
@@ -178,11 +178,11 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 The rest is what is below and the smaller gaps. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 plugged in. Compare LCD colors and orientation first.
+1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 or ESP32S3 plugged in. Compare LCD colors and orientation first, which takes the S3.
 
 Smaller known gaps:
 
-- On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only. LCDs, PWM, and the other parts are untested there, no firmware reads the ADC.
+- On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only; on the S3 also LCDs, OLEDs, and PWM (`examples/s3-lcd-demo`). The other parts are untested there, and no firmware reads the ADC. LCDs are no longer tested on the C6.
 - The P4 and S31 boards are drawn without artwork and without their 5 V pins.
 - Turning a knob pauses when the pointer leaves the window.
 - Wires cannot be bent by hand.

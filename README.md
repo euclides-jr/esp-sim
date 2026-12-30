@@ -19,7 +19,7 @@ cd examples/c6-gpio-demo
 cargo build --release --locked
 espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-gpio-demo target/c6-gpio-demo.bin
 cd ../..
-cargo run --bin esp-sim
+cargo run
 ```
 
 The app loads `circuit.json` from the working directory. Ctrl+S saves, including
@@ -89,22 +89,28 @@ VCC→3V3 and GND→GND, then SCLK, MOSI, CS and DC to any GPIOs. RST is optiona
 module pulls it up). BL must be driven high: the module pulls it low, so an unwired
 backlight stays dark.
 
-`examples/c6-lcd-demo` runs a small Slint stopwatch (`ui/app.slint`) through the
-`mipidsi` driver and includes a wired circuit (BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10, push button D9→GND). Hold the
+`examples/s3-lcd-demo` runs a small Slint stopwatch (`ui/app.slint`) through the
+`mipidsi` driver on a XIAO ESP32S3 and includes a wired circuit (BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10, push button D9→GND). Hold the
 canvas button with the left mouse button; right-click latches it down. A press starts
-or stops the stopwatch and a one-second hold resets it:
+or stops the stopwatch and a one-second hold resets it. Building it needs Espressif's Rust
+toolchain (`espup install`):
 
 ```sh
-cd examples/c6-lcd-demo
+cd examples/s3-lcd-demo
+. ~/export-esp.sh
 cargo build --release --locked
-espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-lcd-demo target/c6-lcd-demo.bin
-espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/test-card target/test-card.bin
+espflash save-image --chip esp32s3 --merge target/xtensa-esp32s3-none-elf/release/s3-lcd-demo target/s3-lcd-demo.bin
+espflash save-image --chip esp32s3 --merge target/xtensa-esp32s3-none-elf/release/test-card target/test-card.bin
 ../../target/debug/esp-sim   # after `cargo build --bin esp-sim` in the repository root
 ```
 
 Write to the panel with write-only SPI (see `src/lcd.rs`). Full-duplex writes, such as
 esp-hal's `Spi::write`, also read, and the emulator pauses for an answer to each one:
 this app ran at about half of real time that way.
+
+Firmware that waits by spinning, as `Delay` does, also slows the emulator down: at the
+ESP32-S3's 240 MHz to about 60 % of real time. The stopwatch sleeps until a timer interrupt
+instead (`src/ticker.rs`); `test-card` does not.
 
 As on the real panel, firmware must select BGR order and inverted colors, and flip
 horizontally (MADCTL MX, or SS in register B6h after unlocking it); otherwise colors
@@ -117,8 +123,8 @@ binary, `four-displays`, drives two LCDs and two OLEDs at once; `cargo run --bin
 displays_probe` checks it. Its circuit is wide, so zoom out with the wheel:
 
 ```sh
-cd examples/c6-lcd-demo
-espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/four-displays target/four-displays.bin
+cd examples/s3-lcd-demo
+espflash save-image --chip esp32s3 --merge target/xtensa-esp32s3-none-elf/release/four-displays target/four-displays.bin
 cd four-displays
 ../../../target/debug/esp-sim
 ```
@@ -222,8 +228,9 @@ The ESP32-S3 needs Espressif's Rust toolchain (`espup install`); the others use 
 ```sh
 examples/chips-demo/build.sh            # or only some: build.sh esp32p4
 cd examples/chips-demo/esp32p4
-cargo run --bin esp-sim
+cargo run --manifest-path ../../../Cargo.toml
 ```
 
 The end-to-end check of all three is `cargo run --bin chips_probe`. These chips have only
-been tested in the emulator, with the parts named here.
+been tested in the emulator, with the parts named here; on the ESP32-S3 also with LCDs and
+OLEDs, by `examples/s3-lcd-demo`.

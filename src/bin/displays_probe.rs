@@ -1,4 +1,4 @@
-//! End-to-end check of several displays: C6 firmware must draw on two LCDs that share an SPI
+//! End-to-end check of several displays: S3 firmware must draw on two LCDs that share an SPI
 //! bus and two OLEDs that share an I2C bus, each its own picture, through the real esp-emu
 //! adapter.
 #![allow(dead_code)]
@@ -38,7 +38,7 @@ fn belongs_to(id: &str, frame: &[u8]) -> bool {
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let example =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/c6-lcd-demo/four-displays");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/s3-lcd-demo/four-displays");
     let project =
         infrastructure::layout_store::JsonLayoutStore(example.join("circuit.json")).load()?;
     let mut backend = infrastructure::emulator::EspEmulator::default();

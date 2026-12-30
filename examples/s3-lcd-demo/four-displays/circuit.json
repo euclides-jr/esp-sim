@@ -4,7 +4,7 @@
   "components": [
     {
       "id": "board",
-      "kind": "esp32c6",
+      "kind": "xiao-esp32s3",
       "position": [
         40,
         120
@@ -131,7 +131,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO22"
+        "pin": "GPIO5"
       }
     },
     {
@@ -141,7 +141,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO23"
+        "pin": "GPIO6"
       }
     },
     {
@@ -151,7 +151,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO22"
+        "pin": "GPIO5"
       }
     },
     {
@@ -161,7 +161,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO23"
+        "pin": "GPIO6"
       }
     },
     {
@@ -181,7 +181,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO18"
+        "pin": "GPIO9"
       }
     },
     {
@@ -191,62 +191,12 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO19"
+        "pin": "GPIO7"
       }
     },
     {
       "from": {
         "component": "lcd1",
-        "pin": "CS"
-      },
-      "to": {
-        "component": "board",
-        "pin": "GPIO1"
-      }
-    },
-    {
-      "from": {
-        "component": "lcd1",
-        "pin": "DC"
-      },
-      "to": {
-        "component": "board",
-        "pin": "GPIO21"
-      }
-    },
-    {
-      "from": {
-        "component": "lcd1",
-        "pin": "BL"
-      },
-      "to": {
-        "component": "board",
-        "pin": "GPIO0"
-      }
-    },
-    {
-      "from": {
-        "component": "lcd2",
-        "pin": "MOSI"
-      },
-      "to": {
-        "component": "board",
-        "pin": "GPIO18"
-      }
-    },
-    {
-      "from": {
-        "component": "lcd2",
-        "pin": "SCLK"
-      },
-      "to": {
-        "component": "board",
-        "pin": "GPIO19"
-      }
-    },
-    {
-      "from": {
-        "component": "lcd2",
         "pin": "CS"
       },
       "to": {
@@ -256,12 +206,62 @@
     },
     {
       "from": {
+        "component": "lcd1",
+        "pin": "DC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO4"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd1",
+        "pin": "BL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO1"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd2",
+        "pin": "MOSI"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO9"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd2",
+        "pin": "SCLK"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO7"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd2",
+        "pin": "CS"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO3"
+      }
+    },
+    {
+      "from": {
         "component": "lcd2",
         "pin": "DC"
       },
       "to": {
         "component": "board",
-        "pin": "GPIO20"
+        "pin": "GPIO8"
       }
     },
     {
@@ -271,7 +271,7 @@
       },
       "to": {
         "component": "board",
-        "pin": "GPIO0"
+        "pin": "GPIO1"
       }
     }
   ]

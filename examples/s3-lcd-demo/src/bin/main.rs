@@ -6,19 +6,19 @@
 extern crate alloc;
 
 use alloc::{boxed::Box, rc::Rc};
-use c6_lcd_demo::{
-    lcd::{self, Display},
-    stopwatch::Stopwatch,
-};
 use core::{ops::Range, time::Duration};
 use embedded_graphics::pixelcolor::{Rgb565, raw::RawU16};
 use esp_hal::{
     clock::CpuClock,
-    delay::Delay,
     main,
     time::{Duration as Elapsed, Instant},
 };
 use esp_println::println;
+use s3_lcd_demo::{
+    lcd::{self, Display},
+    stopwatch::Stopwatch,
+    ticker::Ticker,
+};
 use slint::platform::{
     Platform, WindowAdapter,
     software_renderer::{
@@ -77,6 +77,7 @@ fn main() -> ! {
         mut display,
         mut backlight,
         button,
+        timers,
         ..
     } = lcd::init(p, &mut buffer);
 
@@ -89,7 +90,7 @@ fn main() -> ! {
     let mut line = [Rgb565Pixel(0); lcd::WIDTH as usize];
     let mut stopwatch = Stopwatch::default();
     let mut lit = false;
-    let delay = Delay::new();
+    let ticker = Ticker::new(timers, Elapsed::from_millis(5));
     loop {
         let now = Instant::now().duration_since_epoch();
         if stopwatch.update(button.is_low(), now) {
@@ -118,7 +119,7 @@ fn main() -> ! {
             println!("SLINT_READY");
         }
         if !drawn {
-            delay.delay_millis(5);
+            ticker.wait();
         }
     }
 }

@@ -1,4 +1,4 @@
-//! End-to-end SPI check: the mipidsi ST7796 driver in C6 firmware, through the real esp-emu
+//! End-to-end SPI check: the mipidsi ST7796 driver in S3 firmware, through the real esp-emu
 //! adapter, must draw its test card upright and in the right colors, then dim it with PWM.
 //! Pass a path to also save the picture as a PPM image.
 #![allow(dead_code)]
@@ -35,7 +35,7 @@ fn matches(frame: &[u8], white: u8) -> bool {
     })
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/c6-lcd-demo");
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/s3-lcd-demo");
     let project =
         infrastructure::layout_store::JsonLayoutStore(example.join("circuit.json")).load()?;
     // The circuit itself runs the Slint app; the test card is wired the same way.

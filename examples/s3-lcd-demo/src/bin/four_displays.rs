@@ -5,7 +5,6 @@
 #![no_main]
 #![deny(clippy::mem_forget)]
 
-use c6_lcd_demo::lcd::{WriteOnly, panel};
 use core::{cell::RefCell, fmt::Write};
 use embedded_graphics::{
     mono_font::{MonoTextStyleBuilder, ascii::FONT_10X20},
@@ -23,6 +22,7 @@ use esp_hal::{
     main,
 };
 use esp_println::println;
+use s3_lcd_demo::lcd::{WriteOnly, panel};
 use ssd1306::{I2CDisplayInterface, Ssd1306, prelude::*};
 
 #[panic_handler]
@@ -39,12 +39,12 @@ fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     let mut delay = Delay::new();
     let output = |pin: AnyPin<'static>, level| Output::new(pin, level, OutputConfig::default());
-    let mut backlight = output(p.GPIO0.into(), Level::Low);
+    let mut backlight = output(p.GPIO1.into(), Level::Low);
 
     // Both chip selects are high before either panel is spoken to.
-    let selects = [p.GPIO1.into(), p.GPIO2.into()].map(|pin| output(pin, Level::High));
-    let modes = [p.GPIO21.into(), p.GPIO20.into()].map(|pin| output(pin, Level::Low));
-    let spi = RefCell::new(WriteOnly::new(p.SPI2, p.GPIO19, p.GPIO18));
+    let selects = [p.GPIO2.into(), p.GPIO3.into()].map(|pin| output(pin, Level::High));
+    let modes = [p.GPIO4.into(), p.GPIO8.into()].map(|pin| output(pin, Level::Low));
+    let spi = RefCell::new(WriteOnly::new(p.SPI2, p.GPIO7, p.GPIO9));
     let mut buffers = [[0; 512]; 2];
     let [first, second] = &mut buffers;
     let mut lcds = {
@@ -63,8 +63,8 @@ fn main() -> ! {
 
     let i2c = I2c::new(p.I2C0, Config::default())
         .unwrap()
-        .with_sda(p.GPIO22)
-        .with_scl(p.GPIO23);
+        .with_sda(p.GPIO5)
+        .with_scl(p.GPIO6);
     let i2c = RefCell::new(i2c);
     let mut oleds = [
         I2CDisplayInterface::new(I2cDevice::new(&i2c)),

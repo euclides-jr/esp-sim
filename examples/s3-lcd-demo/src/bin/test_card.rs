@@ -3,7 +3,6 @@
 #![no_main]
 #![deny(clippy::mem_forget)]
 
-use c6_lcd_demo::lcd;
 use embedded_graphics::{
     mono_font::{MonoTextStyle, ascii::FONT_10X20},
     pixelcolor::Rgb565,
@@ -24,6 +23,7 @@ use esp_hal::{
     time::Rate,
 };
 use esp_println::println;
+use s3_lcd_demo::lcd;
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -71,7 +71,7 @@ fn main() -> ! {
         fill(&mut display, i * 10, 260, 10, 30, Rgb565::new(0, 0, level));
     }
     Text::with_alignment(
-        "Waveshare 3.5 LCD (F)\nST7796S 320x480\nESP32-C6 + mipidsi",
+        "Waveshare 3.5 LCD (F)\nST7796S 320x480\nESP32-S3 + mipidsi",
         Point::new(160, 110),
         MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE),
         Alignment::Center,

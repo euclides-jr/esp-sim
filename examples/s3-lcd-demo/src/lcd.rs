@@ -1,4 +1,4 @@
-//! Waveshare 3.5inch RPi LCD (F) on a XIAO ESP32C6.
+//! Waveshare 3.5inch RPi LCD (F) on a XIAO ESP32S3.
 //! Pins follow the XIAO adapter: BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10.
 use embedded_hal::spi::{ErrorType, SpiBus, SpiDevice};
 use embedded_hal_bus::spi::ExclusiveDevice;
@@ -6,7 +6,7 @@ use esp_hal::{
     Blocking,
     delay::Delay,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
-    peripherals::{GPIO18, GPIO19, LEDC, Peripherals, SPI2},
+    peripherals::{GPIO7, GPIO9, LEDC, Peripherals, SPI2, TIMG0},
     spi::{
         Mode,
         master::{Address, Command, Config, DataMode, Spi},
@@ -31,7 +31,7 @@ pub type Display<'a> =
 /// full-duplex, and the emulator pauses for an answer to every read.
 pub struct WriteOnly(Spi<'static, Blocking>);
 impl WriteOnly {
-    pub fn new(spi: SPI2<'static>, sclk: GPIO19<'static>, mosi: GPIO18<'static>) -> Self {
+    pub fn new(spi: SPI2<'static>, sclk: GPIO7<'static>, mosi: GPIO9<'static>) -> Self {
         let config = Config::default()
             .with_frequency(Rate::from_mhz(40))
             .with_mode(Mode::_0);
@@ -80,6 +80,7 @@ pub struct Board<'a> {
     pub backlight: Output<'static>,
     /// PWM, for dimming the backlight.
     pub ledc: LEDC<'static>,
+    pub timers: TIMG0<'static>,
     /// Push button on D9 to ground: low while pressed.
     pub button: Input<'static>,
 }
@@ -101,11 +102,11 @@ pub fn panel<'a, Device: SpiDevice>(
 pub fn init(p: Peripherals, buffer: &mut [u8]) -> Board<'_> {
     let mut delay = Delay::new();
     let output = OutputConfig::default();
-    let backlight = Output::new(p.GPIO0, Level::Low, output);
-    let cs = Output::new(p.GPIO1, Level::High, output);
-    let reset = Output::new(p.GPIO2, Level::High, output);
-    let dc = Output::new(p.GPIO21, Level::Low, output);
-    let spi = WriteOnly::new(p.SPI2, p.GPIO19, p.GPIO18);
+    let backlight = Output::new(p.GPIO1, Level::Low, output);
+    let cs = Output::new(p.GPIO2, Level::High, output);
+    let reset = Output::new(p.GPIO3, Level::High, output);
+    let dc = Output::new(p.GPIO4, Level::Low, output);
+    let spi = WriteOnly::new(p.SPI2, p.GPIO7, p.GPIO9);
     let device = ExclusiveDevice::new(spi, cs, delay).unwrap();
     let display = panel(device, dc, buffer)
         .reset_pin(reset)
@@ -115,6 +116,7 @@ pub fn init(p: Peripherals, buffer: &mut [u8]) -> Board<'_> {
         display,
         backlight,
         ledc: p.LEDC,
-        button: Input::new(p.GPIO20, InputConfig::default().with_pull(Pull::Up)),
+        timers: p.TIMG0,
+        button: Input::new(p.GPIO8, InputConfig::default().with_pull(Pull::Up)),
     }
 }
