@@ -121,7 +121,7 @@ Pin hit testing and interactive wire creation/removal are implemented: select tw
 
 ## Parts run by esp-emu
 
-The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastructure/parts.rs` turns such components into a board file for `--cosim-board` and operates them over `--control-tcp`; everything else stays on the co-simulation socket, side by side on one chip. If the knob's SIG is on a GPIO, it must be an ADC pin, which the domain checks because esp-emu refuses to start otherwise. Knob positions are session state, like sensor readings.
+The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastructure/parts.rs` turns such components into a board file for `--cosim-board` and operates them over `--control-tcp`; everything else stays on the co-simulation socket, side by side on one chip. If the knob's SIG is on a GPIO, it must be an ADC pin, which the domain checks because esp-emu refuses to start otherwise. Knob positions and sensor readings are saved with their component (`turned`, `reading`), but are not part of undo.
 
 The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The domain says what each ADC input measures (`AnalogSource`), and `parts.rs` turns a shared wire into a board-file `net` wire: on the knob's GPIO if it has one, otherwise on a number from 64. Only parts esp-emu runs can share these nets, not parts on the co-simulation socket. `cargo run --bin adc_probe` checks this with `examples/c6-adc-demo`.
 
@@ -142,7 +142,7 @@ End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the 
 
 Add SHT31; wire VCC→3V3, GND→GND, SDA→GPIO22/D4 and SCL→GPIO23/D5. It can share these pins with the OLED because it uses address 0x44 (OLED: 0x3C). Only one fits on a bus, as this address is fixed; more go behind an I2C switch. The model is Espressif's `sht31.wasm`, which implements single-shot measurement commands, status read, reset/clear, and Sensirion CRC-8. Conversion is immediate; heating, alerts, and periodic mode are not simulated.
 
-Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Initial readings are 22.5°C and 45% RH. Readings are session controls; saved projects retain component placement and wires, but not adjusted environment values. The rebuilt demo prints temperature and humidity in hundredths on UART after verifying both CRCs.
+Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Initial readings are 22.5°C and 45% RH. Readings are saved with the circuit. The rebuilt demo prints temperature and humidity in hundredths on UART after verifying both CRCs.
 
 `cargo run --bin peripheral_probe` verifies OLED image bytes and that the real C6 firmware reads a 30°C/60% sample over the same I2C bus. `cargo run --bin oled_probe` remains an OLED-only check. Model reference: https://admin.sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf . Sensor module artwork is a native GPUI representation.
 
@@ -170,7 +170,7 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED and LCD per circuit.
+1. **Allow more than one OLED and LCD per circuit.**
 2. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
 3. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
 4. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
@@ -184,6 +184,7 @@ Smaller known gaps:
 - The title bar has no minimize or close button, and only GNOME has been tested.
 - LCD touch (GT911), readback, and hardware scrolling are not simulated.
 - The SHT31 has no ADDR pin, so it is always at 0x44. OLEDs and further switches do not work behind an I2C switch.
+- Knob positions, sensor readings, and 3V3 on an ADS1115 input reach the parts just after the start, so firmware that reads at once can see a default value first.
 - An ADS1115 input cannot measure a GPIO output, a button, or a resistor divider.
 - PWM brightness is tested with LEDC only, not MCPWM.
 - `examples/c6-gpio-demo` has one existing clippy warning (`chunks_exact`).

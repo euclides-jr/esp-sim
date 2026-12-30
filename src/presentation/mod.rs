@@ -1,6 +1,6 @@
 use crate::{
-    application::{LayoutStore, Project, SimulationEvent, Simulator},
-    domain::Layout,
+    application::{LayoutStore, Project, Settings, SimulationEvent, Simulator},
+    domain::{Layout, PartKind},
 };
 use gpui::{Context, prelude::*};
 mod components;
@@ -59,22 +59,24 @@ impl Studio {
         firmware: std::path::PathBuf,
         asset_root: std::path::PathBuf,
     ) -> Self {
-        let (layout, saved_firmware, serial) = match store.load() {
+        let (layout, settings, saved_firmware, serial) = match store.load() {
             Ok(project) => (
                 project.layout,
+                project.settings,
                 project.firmware,
                 vec!["Opened circuit.json".into()],
             ),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (Layout::default(), None, vec![])
+                (Layout::default(), Settings::default(), None, vec![])
             }
             Err(error) => (
                 Layout::default(),
+                Settings::default(),
                 None,
                 vec![format!("Could not open circuit.json: {error}")],
             ),
         };
-        Self {
+        let mut studio = Self {
             asset_root,
             sensors: Default::default(),
             generation: 0,
@@ -102,7 +104,9 @@ impl Studio {
             lcds: Default::default(),
             status: "Ready".into(),
             serial: serial_log::SerialLog::new(serial),
-        }
+        };
+        studio.apply_settings(&settings);
+        studio
     }
     pub fn focus(&self, window: &mut gpui::Window) {
         self.focus.focus(window);
@@ -240,13 +244,13 @@ impl Studio {
         self.turn_knob(&id, f32::from(moved.x - moved.y) * 100. / TRAVEL, cx);
     }
     fn turn_knob(&mut self, id: &str, percent: f32, cx: &mut Context<Self>) {
-        let position = self
-            .knobs
-            .entry(id.into())
-            .or_insert(components::KNOB_START);
-        *position = (*position + percent).clamp(0., 100.);
-        self.simulator.set_knob(id, position.round() as u8);
+        let position = self.knobs.get(id).unwrap_or(&components::KNOB_START);
+        self.set_knob(id, (position + percent).clamp(0., 100.));
         cx.notify();
+    }
+    fn set_knob(&mut self, id: &str, percent: f32) {
+        self.knobs.insert(id.into(), percent);
+        self.simulator.set_knob(id, percent.round() as u8);
     }
     fn hold_button(&mut self, id: String, cx: &mut Context<Self>) {
         self.set_button(&id, true, cx);
@@ -277,15 +281,44 @@ impl Studio {
     }
     fn adjust_sensor(&mut self, id: &str, temperature: f32, humidity: f32, cx: &mut Context<Self>) {
         let mut reading = self.sensors.get(id).copied().unwrap_or_default();
-        reading.temperature = (reading.temperature + temperature).clamp(-45., 130.);
-        reading.humidity = (reading.humidity + humidity).clamp(0., 100.);
+        reading.temperature += temperature;
+        reading.humidity += humidity;
+        self.set_sensor(id, reading.clamped());
+        cx.notify();
+    }
+    fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) {
         match self.simulator.set_sensor(id, reading) {
             Ok(()) => {
                 self.sensors.insert(id.into(), reading);
             }
             Err(e) => self.serial.push(e.to_string()),
         }
-        cx.notify();
+    }
+    /// Sets every knob and sensor of the circuit, those without a setting to their default.
+    fn apply_settings(&mut self, settings: &Settings) {
+        for part in self.layout.components.clone() {
+            match part.kind {
+                PartKind::Knob => {
+                    let turned = settings.knobs.get(&part.id).copied().map(f32::from);
+                    self.set_knob(&part.id, turned.unwrap_or(components::KNOB_START));
+                }
+                PartKind::Sht31 => {
+                    let reading = settings.sensors.get(&part.id).copied();
+                    self.set_sensor(&part.id, reading.unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+    }
+    fn settings(&self) -> Settings {
+        Settings {
+            knobs: self
+                .knobs
+                .iter()
+                .map(|(id, percent)| (id.clone(), percent.round() as u8))
+                .collect(),
+            sensors: self.sensors.clone(),
+        }
     }
     fn add_part(&mut self, kind: crate::domain::PartKind, cx: &mut Context<Self>) {
         self.stop(cx);
@@ -319,6 +352,11 @@ impl Studio {
                 (120. - self.pan.1) / self.zoom,
             ),
         });
+        // The ID may have belonged to a removed part.
+        self.knobs.remove(&id);
+        self.sensors.remove(&id);
+        let settings = self.settings();
+        self.apply_settings(&settings);
         self.selected = id;
         cx.notify();
     }
@@ -341,6 +379,7 @@ impl Studio {
     fn save_layout(&mut self, cx: &mut Context<Self>) {
         let message = match self.store.save(&Project {
             layout: self.layout.clone(),
+            settings: self.settings(),
             firmware: Some(self.firmware.clone()),
         }) {
             Ok(()) => String::from("Saved circuit.json"),
@@ -362,6 +401,7 @@ impl Studio {
                 }
                 self.history.record(&self.layout);
                 self.layout = project.layout;
+                self.apply_settings(&project.settings);
                 self.selected = "board".into();
                 self.drag = None;
                 self.serial.push("Opened circuit.json");

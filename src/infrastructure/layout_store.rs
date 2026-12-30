@@ -1,6 +1,6 @@
 use crate::{
-    application::{LayoutStore, Project},
-    domain::{Component, Connection, Layout, PartKind, PinRef},
+    application::{LayoutStore, Project, Settings},
+    domain::{Component, Connection, Layout, PartKind, PinRef, sht31::Reading},
 };
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
@@ -26,6 +26,16 @@ struct PartDocument {
     id: String,
     kind: String,
     position: (f32, f32),
+    /// How far a knob is turned, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turned: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reading: Option<ReadingDocument>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct ReadingDocument {
+    temperature: f32,
+    humidity: f32,
 }
 #[derive(Serialize, Deserialize)]
 struct PinDocument {
@@ -85,32 +95,40 @@ fn parse_kind(name: &str) -> io::Result<PartKind> {
 impl LayoutStore for JsonLayoutStore {
     fn save(&self, project: &Project) -> io::Result<()> {
         project.layout.validate().map_err(io::Error::other)?;
-        let doc = Document {
-            version: 2,
-            firmware: project.firmware.clone(),
-            board: None,
-            led: None,
-            button: None,
-            components: project
-                .layout
-                .components
-                .iter()
-                .map(|p| PartDocument {
-                    id: p.id.clone(),
-                    kind: kind_name(p.kind).into(),
-                    position: p.position,
-                })
-                .collect(),
-            connections: project
-                .layout
-                .connections
-                .iter()
-                .map(|w| WireDocument {
-                    from: (&w.from).into(),
-                    to: (&w.to).into(),
-                })
-                .collect(),
-        };
+        let doc =
+            Document {
+                version: 2,
+                firmware: project.firmware.clone(),
+                board: None,
+                led: None,
+                button: None,
+                components: project
+                    .layout
+                    .components
+                    .iter()
+                    .map(|p| PartDocument {
+                        id: p.id.clone(),
+                        kind: kind_name(p.kind).into(),
+                        position: p.position,
+                        turned: project.settings.knobs.get(&p.id).copied(),
+                        reading: project.settings.sensors.get(&p.id).map(|reading| {
+                            ReadingDocument {
+                                temperature: reading.temperature,
+                                humidity: reading.humidity,
+                            }
+                        }),
+                    })
+                    .collect(),
+                connections: project
+                    .layout
+                    .connections
+                    .iter()
+                    .map(|w| WireDocument {
+                        from: (&w.from).into(),
+                        to: (&w.to).into(),
+                    })
+                    .collect(),
+            };
         std::fs::write(
             &self.0,
             serde_json::to_vec_pretty(&doc).map_err(io::Error::other)?,
@@ -119,6 +137,19 @@ impl LayoutStore for JsonLayoutStore {
     fn load(&self) -> io::Result<Project> {
         let doc: Document =
             serde_json::from_slice(&std::fs::read(&self.0)?).map_err(io::Error::other)?;
+        let mut settings = Settings::default();
+        for part in &doc.components {
+            if let Some(turned) = part.turned {
+                settings.knobs.insert(part.id.clone(), turned.min(100));
+            }
+            if let Some(reading) = part.reading {
+                let reading = Reading {
+                    temperature: reading.temperature,
+                    humidity: reading.humidity,
+                };
+                settings.sensors.insert(part.id.clone(), reading.clamped());
+            }
+        }
         let layout = match doc.version {
             1 => {
                 let mut layout = Layout::default();
@@ -164,6 +195,75 @@ impl LayoutStore for JsonLayoutStore {
                 self.0.parent().unwrap_or(std::path::Path::new(".")).join(p)
             }
         });
-        Ok(Project { layout, firmware })
+        Ok(Project {
+            layout,
+            settings,
+            firmware,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of its own for each test, removed afterwards.
+    struct Circuit(JsonLayoutStore);
+    impl Circuit {
+        fn new(test: &str) -> Self {
+            let name = format!("esp-sim-{test}-{}.json", std::process::id());
+            Self(JsonLayoutStore(std::env::temp_dir().join(name)))
+        }
+    }
+    impl Drop for Circuit {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0.0);
+        }
+    }
+
+    #[test]
+    fn settings_are_saved_with_their_parts() {
+        let circuit = Circuit::new("settings");
+        let mut layout = Layout::default();
+        for (id, kind) in [("knob", PartKind::Knob), ("air", PartKind::Sht31)] {
+            layout.components.push(Component {
+                id: id.into(),
+                kind,
+                position: (0., 0.),
+            });
+        }
+        let reading = Reading {
+            temperature: -10.,
+            humidity: 60.,
+        };
+        let mut project = Project {
+            layout,
+            settings: Settings {
+                knobs: [("knob".into(), 25), ("removed".into(), 75)].into(),
+                sensors: [("air".into(), reading)].into(),
+            },
+            firmware: None,
+        };
+        circuit.0.save(&project).unwrap();
+        project.settings.knobs.remove("removed");
+        assert_eq!(circuit.0.load().unwrap().settings, project.settings);
+    }
+    #[test]
+    fn settings_are_optional_and_kept_in_range() {
+        let circuit = Circuit::new("ranges");
+        let file = r#"{ "version": 2, "components": [
+            { "id": "board", "kind": "esp32c6", "position": [0, 0] },
+            { "id": "old", "kind": "knob", "position": [0, 0] },
+            { "id": "knob", "kind": "knob", "position": [0, 0], "turned": 200 },
+            { "id": "air", "kind": "sht31", "position": [0, 0],
+              "reading": { "temperature": 500, "humidity": -1 } } ] }"#;
+        std::fs::write(&circuit.0.0, file).unwrap();
+        let settings = circuit.0.load().unwrap().settings;
+        assert_eq!(settings.knobs, [("knob".into(), 100)].into());
+        let limit = Reading {
+            temperature: 130.,
+            humidity: 0.,
+        };
+        assert_eq!(settings.sensors, [("air".into(), limit)].into());
     }
 }

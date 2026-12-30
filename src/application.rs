@@ -1,5 +1,5 @@
 use crate::domain::Layout;
-use std::io;
+use std::{collections::HashMap, io};
 #[derive(Default)]
 pub struct SimulationEvent {
     /// The circuit is connected to the running chip.
@@ -51,8 +51,16 @@ pub trait Simulator {
     fn is_running(&self) -> bool;
     fn set_button(&mut self, id: &str, pressed: bool) -> io::Result<()>;
 }
+/// How the user set the parts, by component ID. Parts left alone may be missing.
+#[derive(Debug, Default, PartialEq)]
+pub struct Settings {
+    /// Knob positions in percent.
+    pub knobs: HashMap<String, u8>,
+    pub sensors: HashMap<String, crate::domain::sht31::Reading>,
+}
 pub struct Project {
     pub layout: Layout,
+    pub settings: Settings,
     pub firmware: Option<std::path::PathBuf>,
 }
 pub trait LayoutStore {

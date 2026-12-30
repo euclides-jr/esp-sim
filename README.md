@@ -22,8 +22,8 @@ cd ../..
 cargo run --bin esp-sim
 ```
 
-The app loads `circuit.json` from the working directory. Ctrl+S saves; Ctrl+O
-reopens it. F5 runs, F6 stops, and F7 resets the chip as a
+The app loads `circuit.json` from the working directory. Ctrl+S saves, including
+knob positions and sensor readings; Ctrl+O reopens it. F5 runs, F6 stops, and F7 resets the chip as a
 board's reset button does: flash contents, latched buttons and display pictures stay.
 If the firmware file changed since the start, F7 loads the new one instead. The Firmware
 button selects a merged C6 flash image. Middle-drag pans, wheel zooms, and parts
@@ -68,7 +68,7 @@ source assets and firmware build.
 - Knob: VCC→3V3, GND→GND, SIG→GPIO0/D0. Drag it up or down, or scroll on it, to turn it.
 - OLED: VCC→3V3, GND→GND, SDA→GPIO22/D4, SCL→GPIO23/D5, address 0x3C.
 - SHT31: same power and I2C pins, address 0x44, one per bus. Its canvas controls adjust
-  temperature/humidity; readings are session controls and are not saved.
+  temperature/humidity.
 
 The demo firmware draws a mountain image, toggles the LED, reads the button, and
 prints the knob's voltage and the sensor values in hundredths. GPIO3 is not a XIAO header pin; it is
