@@ -133,7 +133,7 @@ Parts that need only their signal pins (servo, encoder, DHT22, LED strip, infrar
 
 Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
 
-The MAX98357A and ES8311 (`max98357a.wasm`, `es8311.wasm`) take I2S sound. They need no clock pins, so the domain checks those and `parts.rs` leaves them out; `Wiring::check_sound` keeps each data pin to one part, as esp-emu does. `cargo run --bin audio_probe` checks them with `examples/s3-audio-demo`.
+The MAX98357A and ES8311 (`max98357a.wasm`, `es8311.wasm`) take I2S sound. They need no clock pins, so the domain checks those and `parts.rs` leaves them out; `Wiring::check_sound` keeps each data pin to one part, as esp-emu does. `src/infrastructure/sound.rs` has esp-emu record each speaker into a pipe (`--part-wav`), learns the sample rate from its message log, and hands the sound to `pacat`. `cargo run --bin audio_probe` checks them with `examples/s3-audio-demo`.
 
 Touch of the LCD (F) is our own part, `parts/gt911`, written to Espressif's guide because esp-emu has none for this chip. New chips and modules should be made this way: the model is tested without the emulator, and works in any board file. `TouchRoute` in the domain is the LCD's second connection, beside its SPI route on the co-simulation socket. `Studio::touch` turns the pointer into a pixel, back through the display's rotation, and `controls.rs` skips places a moving finger has already left. `cargo run --bin touch_probe` checks it with `examples/s3-lcd-demo`.
 
@@ -188,7 +188,7 @@ Smaller known gaps:
 
 - On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only; on the S3 also LCDs, OLEDs, and PWM (`examples/s3-lcd-demo`). The other parts are untested there, and no firmware reads the ADC. LCDs are no longer tested on the C6.
 - The P4 and S31 boards are drawn without artwork and without their 5 V pins.
-- Sound is shown but not played by the computer, and the ES8311's microphone hears only silence or a tone. esp-emu can record and feed WAV files (`--part-wav`, `--part-wav-in`). An amplifier's SD pin wired to 3V3 or GND counts as open. `examples/s3-audio-demo` has not run on hardware.
+- The ES8311's microphone hears only silence or a tone; esp-emu could feed it a WAV file (`--part-wav-in`). Sound is played on Linux only, and only at the first sample rate firmware uses, which is all esp-emu records. An amplifier's SD pin wired to 3V3 or GND counts as open. `examples/s3-audio-demo` has not run on hardware.
 - The DFR1154 has only its connectors, BOOT, LED, and amplifier pins. Its light sensor (LTR-308 on GPIO8/9) does not answer, and there is no 5 V supply to wire an LCD to.
 - Turning a knob pauses when the pointer leaves the window.
 - Wires cannot be bent by hand.

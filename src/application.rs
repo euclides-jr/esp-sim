@@ -76,6 +76,8 @@ pub trait Simulator {
     /// Turns a knob to a position from 0 to 100 percent.
     fn set_knob(&mut self, id: &str, percent: u8);
     fn operate(&mut self, id: &str, action: Action) -> io::Result<()>;
+    /// Whether the computer plays what the circuit's speakers make. At first it does not.
+    fn set_sound(&mut self, on: bool);
     fn set_pace(&mut self, pace: Pace) -> io::Result<()>;
     /// Lets a paused chip run for a moment.
     fn step(&mut self);

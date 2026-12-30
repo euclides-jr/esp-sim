@@ -6,3 +6,5 @@ mod lcd;
 mod parts;
 mod protocol;
 pub mod resources;
+#[cfg(target_os = "linux")]
+mod sound;

@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStderr, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -132,7 +132,7 @@ fn last_words(
     }
 }
 /// Reads esp-emu's log to its end, so that it never blocks on a full pipe.
-fn follow_log(stderr: ChildStderr) -> Announced {
+fn follow_log(stderr: ChildStderr, events: async_channel::Sender<SimulationEvent>) -> Announced {
     let (tx, cosim) = mpsc::channel();
     let (control_tx, control) = mpsc::channel();
     thread::spawn(move || {
@@ -143,6 +143,9 @@ fn follow_log(stderr: ChildStderr) -> Announced {
             }
             if let Some(address) = address_after(&line, "control channel listening on ") {
                 let _ = control_tx.send(address);
+            }
+            if let Some(warning) = unplayed_rate(&line) {
+                let _ = events.send_blocking(SimulationEvent::serial(warning));
             }
             if ["Error", "error:", "[ERROR"]
                 .iter()
@@ -155,6 +158,16 @@ fn follow_log(stderr: ChildStderr) -> Announced {
         let _ = tx.send(Err(last));
     });
     Announced { cosim, control }
+}
+/// A warning if this says that a speaker has moved to another sample rate, whose sound
+/// esp-emu leaves out.
+fn unplayed_rate(line: &str) -> Option<String> {
+    let (_, change) = line.split_once("its sound moved from ")?;
+    let (rates, _) = change.split_once(" Hz")?;
+    let (old, new) = rates.split_once(" to ")?;
+    Some(format!(
+        "Sound at {new} Hz is not played: esp-emu keeps to the first rate, {old} Hz"
+    ))
 }
 fn address_after(line: &str, announcement: &str) -> Option<SocketAddr> {
     let (_, address) = line.split_once(announcement)?;
@@ -198,6 +211,8 @@ pub struct EspEmulator {
     /// Where the modules of the parts that esp-emu runs are.
     part_modules: PathBuf,
     process: Option<Child>,
+    /// Whether the computer plays the speakers.
+    sound: Arc<AtomicBool>,
     firmware: Option<LoadedFirmware>,
 }
 impl EspEmulator {
@@ -246,6 +261,11 @@ impl Simulator for EspEmulator {
         let parts = Parts::new(&self.part_modules, &wiring)?;
         let board = parts.add_to(&mut command)?;
         #[cfg(target_os = "linux")]
+        let recordings = match &parts.speakers[..] {
+            [] => None,
+            speakers => Some(super::sound::Recordings::new(speakers, &mut command)?),
+        };
+        #[cfg(target_os = "linux")]
         die_with_parent(&mut command);
         let mut child = command.spawn()?;
         self.gpio = Arc::new(Mutex::new(None));
@@ -254,9 +274,16 @@ impl Simulator for EspEmulator {
         self.pressed_buttons.clear();
         self.firmware = Some(LoadedFirmware::new(firmware));
         let stdout = child.stdout.take().unwrap();
-        let Announced { cosim, control } = follow_log(child.stderr.take().unwrap());
-        self.process = Some(child);
         let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
+        let Announced { cosim, control } = follow_log(child.stderr.take().unwrap(), tx.clone());
+        self.process = Some(child);
+        #[cfg(target_os = "linux")]
+        if let Some(recordings) = recordings {
+            let failures = tx.clone();
+            recordings.play(&self.sound, move |failure| {
+                let _ = failures.send_blocking(SimulationEvent::serial(failure));
+            });
+        }
         let logs = tx.clone();
         self.controls = Some(parts.control(board, control, tx.clone()));
         self.set_parts();
@@ -398,6 +425,9 @@ impl Simulator for EspEmulator {
             ))),
         }
     }
+    fn set_sound(&mut self, on: bool) {
+        self.sound.store(on, Ordering::Relaxed);
+    }
     fn is_running(&self) -> bool {
         self.process.is_some()
     }
@@ -527,6 +557,15 @@ impl Drop for EspEmulator {
 mod tests {
     use super::*;
 
+    #[test]
+    fn warns_of_sound_that_is_left_out() {
+        let line = "[WARN  cosim::part_sound] --part-wav amp: /dev/fd/4: its sound moved from 16000 to 48000 Hz, and the file keeps 16000 Hz; left out (said once)";
+        assert_eq!(
+            unplayed_rate(line).unwrap(),
+            "Sound at 48000 Hz is not played: esp-emu keeps to the first rate, 16000 Hz"
+        );
+        assert_eq!(unplayed_rate("[INFO  cli::run] Starting emulation"), None);
+    }
     #[test]
     fn reads_the_version_below_the_banner() {
         let banner = "   ESP32 series emulator · v1.7.0\n\nesp-emu 1.10.2-rc2\n";

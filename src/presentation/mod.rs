@@ -85,6 +85,8 @@ pub struct Studio {
     paused: bool,
     /// How many times slower than normal the chip runs when it is not paused.
     slowdown: u32,
+    /// Whether the computer plays the speakers of the circuit.
+    sound: bool,
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, LcdPicture>,
     /// Pictures that were drawn, but no longer are.
@@ -145,6 +147,7 @@ impl Studio {
             shown: Default::default(),
             paused: false,
             slowdown: 1,
+            sound: false,
             displays: Default::default(),
             lcds: Default::default(),
             old_pictures: vec![],
@@ -152,6 +155,7 @@ impl Studio {
             serial: serial_log::SerialLog::new(serial),
         };
         studio.apply_settings(&settings);
+        studio.toggle_sound();
         studio
     }
     pub fn focus(&self, window: &mut gpui::Window) {
@@ -651,6 +655,10 @@ impl Studio {
             self.serial
                 .push("Stopped, because this change needs a new start");
         }
+    }
+    fn toggle_sound(&mut self) {
+        self.sound = !self.sound;
+        self.simulator.set_sound(self.sound);
     }
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.set_pace(!self.paused, self.slowdown, cx);

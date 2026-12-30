@@ -183,6 +183,15 @@ impl Render for Studio {
                                 0x343943,
                                 |v, c| v.change_speed(c),
                                 cx,
+                            ))
+                            .child(btn(
+                                if self.sound { "Sound on" } else { "Sound off" },
+                                0x343943,
+                                |v, c| {
+                                    v.toggle_sound();
+                                    c.notify();
+                                },
+                                cx,
                             )),
                     ),
             )

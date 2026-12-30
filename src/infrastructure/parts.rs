@@ -104,6 +104,8 @@ pub(super) struct Parts {
     /// Set whenever these parts are put in.
     initial: Vec<(String, &'static str, f32)>,
     watched: Vec<Watched>,
+    /// What esp-emu knows the parts by that make a sound.
+    pub(super) speakers: Vec<String>,
 }
 /// A name for a component. Its ID may hold spaces, which commands cannot.
 fn part_name(id: &str) -> String {
@@ -200,6 +202,7 @@ impl Parts {
             names.insert(touch.id.clone(), name);
         }
         let mut watched = vec![];
+        let mut speakers = vec![];
         for codec in &wiring.codecs {
             let name = part_name(&codec.id);
             let (scl, sda) = board.bus(&codec.bus, &name);
@@ -222,6 +225,9 @@ impl Parts {
                     "addr": codec.address,
                 }),
             );
+            if codec.dsdin.is_some() {
+                speakers.push(name.clone());
+            }
             watched.push(Watched {
                 id: codec.id.clone(),
                 name: name.clone(),
@@ -256,6 +262,9 @@ impl Parts {
                     kind: route.kind,
                 });
             }
+            if route.kind == PartKind::Max98357a {
+                speakers.push(name.clone());
+            }
             names.insert(route.id.clone(), name);
         }
         // Last, when it is known which channels are in use.
@@ -285,6 +294,7 @@ impl Parts {
             names,
             initial,
             watched,
+            speakers,
         })
     }
     /// Places the parts, and says where to operate them.
@@ -329,7 +339,8 @@ impl Parts {
         controls
     }
     /// Turns the running parts into these. False if that is not possible: only parts that
-    /// are not wired to one another can be put in and taken out.
+    /// are not wired to one another can be put in and taken out, and esp-emu records only the
+    /// speakers it starts with.
     pub(super) fn replace(self, running: &mut Controls) -> bool {
         let changed = |name: &String| running.parts.get(name) != self.parts.get(name);
         let joined = |wires: &[serde_json::Value], name: &str| {
@@ -340,6 +351,7 @@ impl Parts {
             wires.iter().any(holds)
         };
         if self.wires != running.wires
+            || self.speakers.iter().any(changed)
             || (running.parts.keys().chain(self.parts.keys()))
                 .any(|name| changed(name) && joined(&self.wires, name))
         {
@@ -401,6 +413,34 @@ mod tests {
         let parts = Parts::new(Path::new("/parts"), &wiring).unwrap();
         let expected = serde_json::json!({ "DIN": 3, "SD_MODE": 4 });
         assert_eq!(parts.parts["amp"]["pins"], expected);
+        assert_eq!(parts.speakers, ["amp"]);
+    }
+    #[test]
+    fn a_speaker_can_go_but_not_come_while_running() {
+        let with = |din: Option<u8>| {
+            let route = |pin| ModuleRoute {
+                id: "amp".into(),
+                kind: PartKind::Max98357a,
+                pins: vec![("DIN", pin)],
+            };
+            let wiring = Wiring {
+                modules: din.into_iter().map(route).collect(),
+                ..Default::default()
+            };
+            Parts::new(Path::new("/parts"), &wiring).unwrap()
+        };
+        let (commands, _waiting) = mpsc::channel();
+        let before = with(Some(3));
+        let mut running = Controls {
+            names: before.names,
+            commands,
+            parts: before.parts,
+            wires: before.wires,
+        };
+        assert!(with(Some(3)).replace(&mut running));
+        assert!(!with(Some(4)).replace(&mut running));
+        assert!(with(None).replace(&mut running));
+        assert!(!with(Some(3)).replace(&mut running));
     }
     #[test]
     fn only_changed_parts_are_replaced() {

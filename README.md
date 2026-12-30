@@ -235,8 +235,13 @@ here; whether hardware needs it depends on how firmware sets the codec up. CE se
 address: open or GND is 0x18, VCC 0x19. PA is the enable pin of the amplifier behind the
 codec, on if open. Its three buttons choose what the microphone hears: silence or a tone.
 
-Both show the sound; the computer does not play it. Only one part can use each I2S data
-pin, so two amplifiers cannot form a stereo pair.
+The computer plays what the speakers make, through `pacat` (package `pulseaudio-utils` on
+Fedora and Debian; it also works with PipeWire). "Sound on" at the top turns that off. Below full
+speed there are gaps in the sound. Adding or rewiring a speaker needs a new start, unlike
+the other parts esp-emu runs. If firmware changes the sample rate while it runs, only sound at
+the first one is played; the log says so.
+
+Only one part can use each I2S data pin, so two amplifiers cannot form a stereo pair.
 
 `examples/s3-audio-demo` plays a chord on the amplifier, and plays back on the codec what
 its microphone hears. Building it needs Espressif's Rust toolchain (`espup install`):
