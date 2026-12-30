@@ -25,10 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sda: 22,
         scl: 23,
     });
-    wiring.sensors.push(domain::DisplayRoute {
+    wiring.sensors.push(domain::SensorRoute {
         id: "sensor".into(),
-        sda: 22,
-        scl: 23,
+        bus: domain::I2cBus::Board { scl: 23, sda: 22 },
     });
     wiring.leds.push(("fading".into(), 21));
     // A name with a space, which control commands could not carry.

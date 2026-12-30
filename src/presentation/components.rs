@@ -161,16 +161,11 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
         PartKind::Ads1115 => body(studio, part, 0x1f3550, cx)
             .child(caption("ADS1115", 8., z))
             .child(note("16-bit ADC · I2C", 28., z))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(72. * z))
-                    .top(px(108. * z))
-                    .w(px(46. * z))
-                    .h(px(52. * z))
-                    .rounded(px(3. * z))
-                    .bg(rgb(0x11161d)),
-            ),
+            .child(chip((72., 108.), (46., 52.), z)),
+        PartKind::Tca9548a => body(studio, part, 0x3a2f55, cx)
+            .child(caption("TCA9548A", 8., z))
+            .child(note("I2C switch", 28., z))
+            .child(chip((55., 330.), (40., 80.), z)),
         PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
             .child(
                 div()
@@ -226,6 +221,17 @@ fn body(studio: &Studio, part: &Component, color: u32, cx: &Context<Studio>) -> 
                 v.begin_drag(id.clone(), e.position, cx)
             }),
         )
+}
+/// The black package of an integrated circuit.
+fn chip(at: (f32, f32), size: (f32, f32), z: f32) -> Div {
+    div()
+        .absolute()
+        .left(px(at.0 * z))
+        .top(px(at.1 * z))
+        .w(px(size.0 * z))
+        .h(px(size.1 * z))
+        .rounded(px(3. * z))
+        .bg(rgb(0x11161d))
 }
 fn artwork_at(path: std::path::PathBuf, at: (f32, f32), size: (f32, f32), z: f32) -> gpui::Img {
     gpui::img(path)

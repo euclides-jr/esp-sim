@@ -42,14 +42,9 @@ pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io:
     fld(1, 1, &mut reg);
     bytes(2, b"desktop-demo", &mut reg);
     bytes(3, &claim, &mut reg);
-    for (display, address) in wiring
-        .displays
-        .iter()
-        .map(|d| (d, 0x3c))
-        .chain(wiring.sensors.iter().map(|s| (s, 0x44)))
-    {
+    for display in &wiring.displays {
         let mut i2c = vec![];
-        fld(1, address, &mut i2c);
+        fld(1, 0x3c, &mut i2c);
         fld(2, display.scl as u64, &mut i2c);
         fld(3, display.sda as u64, &mut i2c);
         let mut claim = vec![];

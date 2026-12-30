@@ -14,6 +14,7 @@ pub(super) fn size(kind: PartKind) -> (f32, f32) {
         PartKind::WaveshareLcd35F => (340., 450.),
         PartKind::Knob => (130., 150.),
         PartKind::Ads1115 => (190., 230.),
+        PartKind::Tca9548a => (150., 450.),
     }
 }
 pub(super) fn bounds(part: &Component) -> Rect {
@@ -49,6 +50,9 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
         // The bus on one side and the four inputs on the other.
         PartKind::Ads1115 if index < 5. => (Side::Left, 70. + 32. * index),
         PartKind::Ads1115 => (Side::Right, 86. + 32. * (index - 5.)),
+        // The main bus on one side and the eight channels on the other.
+        PartKind::Tca9548a if index < 7. => (Side::Left, 70. + 32. * index),
+        PartKind::Tca9548a => (Side::Right, 64. + 24. * (index - 7.)),
         PartKind::WaveshareLcd35F => (Side::Left, 50. + 50. * index),
     };
     let (x, y) = part.position;

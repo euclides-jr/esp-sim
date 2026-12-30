@@ -125,6 +125,8 @@ The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastr
 
 The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The domain says what each ADC input measures (`AnalogSource`), and `parts.rs` turns a shared wire into a board-file `net` wire: on the knob's GPIO if it has one, otherwise on a number from 64. Only parts esp-emu runs can share these nets, not parts on the co-simulation socket. `cargo run --bin adc_probe` checks this with `examples/c6-adc-demo`.
 
+Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
+
 The next parts to add this way are listed under [Remaining steps](#remaining-steps).
 
 ## SSD1306 OLED integration
@@ -138,7 +140,7 @@ End-to-end verification: `cargo run --bin oled_probe` launches esp-emu with the 
 
 ## SHT31 sensor
 
-Add SHT31; wire VCC→3V3, GND→GND, SDA→GPIO22/D4 and SCL→GPIO23/D5. It can share these pins with the OLED because it uses address 0x44 (OLED: 0x3C). One connected sensor at this fixed address is supported. The model implements single-shot measurement commands, status read, reset/clear, and Sensirion CRC-8. Conversion is immediate; heating, alerts, and periodic mode are not simulated.
+Add SHT31; wire VCC→3V3, GND→GND, SDA→GPIO22/D4 and SCL→GPIO23/D5. It can share these pins with the OLED because it uses address 0x44 (OLED: 0x3C). Only one fits on a bus, as this address is fixed; more go behind an I2C switch. The model is Espressif's `sht31.wasm`, which implements single-shot measurement commands, status read, reset/clear, and Sensirion CRC-8. Conversion is immediate; heating, alerts, and periodic mode are not simulated.
 
 Canvas T−/T+ and RH−/RH+ controls update readings consumed by firmware. Initial readings are 22.5°C and 45% RH. Readings are session controls; saved projects retain component placement and wires, but not adjusted environment values. The rebuilt demo prints temperature and humidity in hundredths on UART after verifying both CRCs.
 
@@ -168,13 +170,12 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **I2C switch (TCA9548A) with two SHT31s at the same address.** The sensors behind the switch must also be esp-emu parts, because nets with no GPIO cannot reach parts on the co-simulation socket. `parts.rs` already numbers such nets for the ADS1115.
-2. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED, SHT31, and LCD per circuit.
-3. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
-4. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
-5. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
-6. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-7. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+1. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED and LCD per circuit.
+2. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
+3. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
+4. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
+5. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+6. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
@@ -182,6 +183,7 @@ Smaller known gaps:
 - Wires cannot be bent by hand.
 - The title bar has no minimize or close button, and only GNOME has been tested.
 - LCD touch (GT911), readback, and hardware scrolling are not simulated.
+- The SHT31 has no ADDR pin, so it is always at 0x44. OLEDs and further switches do not work behind an I2C switch.
 - An ADS1115 input cannot measure a GPIO output, a button, or a resistor divider.
 - PWM brightness is tested with LEDC only, not MCPWM.
 - `examples/c6-gpio-demo` has one existing clippy warning (`chunks_exact`).

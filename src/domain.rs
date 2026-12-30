@@ -22,6 +22,7 @@ pub enum PartKind {
     WaveshareLcd35F,
     Knob,
     Ads1115,
+    Tca9548a,
 }
 impl PartKind {
     pub fn pins(self) -> &'static [&'static str] {
@@ -35,6 +36,10 @@ impl PartKind {
             Self::Resistor => &["1", "2"],
             Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
             Self::Knob => &["GND", "SIG", "VCC"],
+            Self::Tca9548a => &[
+                "VCC", "GND", "SCL", "SDA", "A0", "A1", "A2", "SD0", "SC0", "SD1", "SC1", "SD2",
+                "SC2", "SD3", "SC3", "SD4", "SC4", "SD5", "SC5", "SD6", "SC6", "SD7", "SC7",
+            ],
             Self::Ads1115 => &["VCC", "GND", "SCL", "SDA", "ADDR", "A0", "A1", "A2", "A3"],
             Self::WaveshareLcd35F => &["VCC", "GND", "MOSI", "SCLK", "CS", "DC", "RST", "BL"],
         }
@@ -191,11 +196,43 @@ pub enum AnalogSource {
     /// The wiper of the knob with this ID.
     Knob(String),
 }
+/// The I2C bus a part is on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AdcRoute {
+pub enum I2cBus {
+    Board {
+        scl: u8,
+        sda: u8,
+    },
+    /// Behind a channel of the I2C switch with this ID.
+    Channel {
+        switch: String,
+        channel: u8,
+    },
+}
+impl I2cBus {
+    fn behind(&self) -> Option<&str> {
+        match self {
+            Self::Board { .. } => None,
+            Self::Channel { switch, .. } => Some(switch),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct SensorRoute {
+    pub id: String,
+    pub bus: I2cBus,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwitchRoute {
     pub id: String,
     pub scl: u8,
     pub sda: u8,
+    pub address: u8,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdcRoute {
+    pub id: String,
+    pub bus: I2cBus,
     pub address: u8,
     pub inputs: [AnalogSource; 4],
 }
@@ -203,11 +240,12 @@ pub struct AdcRoute {
 pub struct Wiring {
     pub lcds: Vec<SpiDisplayRoute>,
     pub displays: Vec<DisplayRoute>,
-    pub sensors: Vec<DisplayRoute>,
+    pub sensors: Vec<SensorRoute>,
     pub leds: Vec<(String, u8)>,
     pub buttons: Vec<(String, u8)>,
     pub knobs: Vec<KnobRoute>,
     pub adcs: Vec<AdcRoute>,
+    pub switches: Vec<SwitchRoute>,
 }
 impl Layout {
     /// The net each connection belongs to: wires joined at a pin share a number.
@@ -295,17 +333,7 @@ impl Layout {
                 }
             }
         }
-        let gpio = |id: &str, pin: &str| {
-            self.connected_pins((id, pin), true)
-                .into_iter()
-                .find_map(|(id, pin)| {
-                    if id == "board" {
-                        pin.strip_prefix("GPIO").and_then(|n| n.parse::<u8>().ok())
-                    } else {
-                        None
-                    }
-                })
-        };
+        let gpio = |id: &str, pin: &str| self.gpio(id, pin);
         let grounded = |id: &str, pin: &str| {
             self.connected_pins((id, pin), true)
                 .contains(&("board".into(), "GND".into()))
@@ -329,16 +357,8 @@ impl Layout {
                         wiring.buttons.push((part.id.clone(), pin));
                     }
                 }
-                PartKind::Oled
-                    if grounded(&part.id, "GND")
-                        && self
-                            .connected_pins((&part.id, "VCC"), false)
-                            .contains(&("board".into(), "3V3".into())) =>
-                {
-                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
-                        if scl == sda {
-                            return Err("OLED SCL and SDA must use different GPIOs".into());
-                        }
+                PartKind::Oled if powered(&part.id) => match self.i2c_bus(&part.id)? {
+                    Some(I2cBus::Board { scl, sda }) => {
                         if !wiring.displays.is_empty() {
                             return Err(
                                 "Only one OLED at address 0x3C is currently supported".into()
@@ -350,29 +370,46 @@ impl Layout {
                             sda,
                         });
                     }
-                }
-                PartKind::Sht31
-                    if grounded(&part.id, "GND")
-                        && self
-                            .connected_pins((&part.id, "VCC"), false)
-                            .contains(&("board".into(), "3V3".into())) =>
-                {
-                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
-                        if scl == sda {
-                            return Err("SHT31 SCL and SDA must use different GPIOs".into());
-                        }
-                        if !wiring.sensors.is_empty() {
+                    Some(I2cBus::Channel { .. }) => {
+                        return Err("An OLED behind an I2C switch is not supported".into());
+                    }
+                    None => {}
+                },
+                PartKind::Sht31 if powered(&part.id) => {
+                    if let Some(bus) = self.i2c_bus(&part.id)? {
+                        if wiring.sensors.iter().any(|other| other.bus == bus) {
                             return Err(
-                                "Only one SHT31 at address 0x44 is currently supported".into()
+                                "Two SHT31s share address 0x44 on one bus; put them on separate channels of an I2C switch".into(),
                             );
                         }
-                        wiring.sensors.push(DisplayRoute {
+                        wiring.sensors.push(SensorRoute {
                             id: part.id.clone(),
-                            scl,
-                            sda,
+                            bus,
                         });
                     }
                 }
+                PartKind::Tca9548a if powered(&part.id) => match self.i2c_bus(&part.id)? {
+                    Some(I2cBus::Board { scl, sda }) => {
+                        let address = self.tca9548a_address(&part.id)?;
+                        if wiring.switches.iter().any(|other| {
+                            (other.scl, other.sda, other.address) == (scl, sda, address)
+                        }) {
+                            return Err(format!(
+                                "Two I2C switches share address 0x{address:02X}; wire one's A0, A1 or A2 to VCC"
+                            ));
+                        }
+                        wiring.switches.push(SwitchRoute {
+                            id: part.id.clone(),
+                            scl,
+                            sda,
+                            address,
+                        });
+                    }
+                    Some(I2cBus::Channel { .. }) => {
+                        return Err("An I2C switch behind another is not supported".into());
+                    }
+                    None => {}
+                },
                 PartKind::Knob if powered(&part.id) => {
                     let pin = gpio(&part.id, "SIG");
                     if pin.is_some_and(|pin| pin > LAST_ADC_GPIO) {
@@ -385,15 +422,12 @@ impl Layout {
                     });
                 }
                 PartKind::Ads1115 if powered(&part.id) => {
-                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
-                        if scl == sda {
-                            return Err("ADS1115 SCL and SDA must use different GPIOs".into());
-                        }
+                    if let Some(bus) = self.i2c_bus(&part.id)? {
                         let address = self.ads1115_address(&part.id)?;
                         if wiring
                             .adcs
                             .iter()
-                            .any(|adc| (adc.scl, adc.sda, adc.address) == (scl, sda, address))
+                            .any(|adc| adc.bus == bus && adc.address == address)
                         {
                             return Err(format!(
                                 "Two ADS1115s share address 0x{address:02X}; wire one's ADDR to VCC, SDA or SCL"
@@ -405,8 +439,7 @@ impl Layout {
                         }
                         wiring.adcs.push(AdcRoute {
                             id: part.id.clone(),
-                            scl,
-                            sda,
+                            bus,
                             address,
                             inputs,
                         });
@@ -443,7 +476,88 @@ impl Layout {
                 _ => {}
             }
         }
+        // Nothing can reach a part whose switch is not connected itself.
+        let switches = &wiring.switches;
+        let reachable = |bus: &I2cBus| {
+            bus.behind()
+                .is_none_or(|id| switches.iter().any(|switch| switch.id == id))
+        };
+        wiring.sensors.retain(|sensor| reachable(&sensor.bus));
+        wiring.adcs.retain(|adc| reachable(&adc.bus));
         Ok(wiring)
+    }
+    fn gpio(&self, id: &str, pin: &str) -> Option<u8> {
+        self.connected_pins((id, pin), true)
+            .into_iter()
+            .filter(|(part, _)| part == "board")
+            .find_map(|(_, pin)| pin.strip_prefix("GPIO")?.parse().ok())
+    }
+    /// The bus on a part's SCL and SDA pins, once both are wired.
+    fn i2c_bus(&self, id: &str) -> Result<Option<I2cBus>, String> {
+        let channel = (
+            self.switch_channel(id, "SCL", "SC")?,
+            self.switch_channel(id, "SDA", "SD")?,
+        );
+        let gpio = (self.gpio(id, "SCL"), self.gpio(id, "SDA"));
+        match (channel, gpio) {
+            ((Some(scl), Some(sda)), _) if scl == sda => Ok(Some(I2cBus::Channel {
+                switch: scl.0,
+                channel: scl.1,
+            })),
+            ((None, None), (Some(scl), Some(sda))) if scl != sda => {
+                Ok(Some(I2cBus::Board { scl, sda }))
+            }
+            ((None, None), (Some(_), Some(_))) => {
+                Err(format!("{id}: SCL and SDA must use different GPIOs"))
+            }
+            ((Some(_), Some(_)), _)
+            | ((Some(_), _), (_, Some(_)))
+            | ((_, Some(_)), (Some(_), _)) => {
+                Err(format!("{id}: SCL and SDA are on different buses"))
+            }
+            _ => Ok(None),
+        }
+    }
+    /// The switch and channel wired to a pin. Resistors do not count, as a channel's
+    /// pull-ups would join its two wires.
+    fn switch_channel(
+        &self,
+        id: &str,
+        pin: &str,
+        prefix: &str,
+    ) -> Result<Option<(String, u8)>, String> {
+        let net = self.connected_pins((id, pin), false);
+        let mut channels = self
+            .components
+            .iter()
+            .filter(|part| part.kind == PartKind::Tca9548a)
+            .flat_map(|switch| (0..8).map(move |channel| (switch.id.clone(), channel)))
+            .filter(|(switch, channel)| {
+                net.contains(&(switch.clone(), format!("{prefix}{channel}")))
+            });
+        let first = channels.next();
+        if channels.next().is_some() {
+            return Err("Two I2C switch channels share a wire".into());
+        }
+        if first.is_some() && net.iter().any(|(part, _)| part == "board") {
+            return Err("An I2C switch channel is wired to a board pin".into());
+        }
+        Ok(first)
+    }
+    /// The address its A0 to A2 pins select. Breakout boards pull unwired ones to ground.
+    fn tca9548a_address(&self, id: &str) -> Result<u8, String> {
+        let mut address = 0x70;
+        for (bit, pin) in ["A0", "A1", "A2"].into_iter().enumerate() {
+            let net = self.connected_pins((id, pin), true);
+            match net.iter().find(|(part, _)| part == "board") {
+                Some((_, pin)) if pin == "3V3" => address |= 1 << bit,
+                Some((_, pin)) if pin != "GND" => {
+                    return Err("An I2C switch's A0 to A2 must go to GND or VCC".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(address)
     }
     /// The address its ADDR pin selects. Breakout boards pull an unwired one to ground.
     fn ads1115_address(&self, id: &str) -> Result<u8, String> {
@@ -530,8 +644,7 @@ mod tests {
         let wiring = layout.wiring().unwrap();
         assert_eq!(wiring.displays.len(), 1);
         assert_eq!(wiring.sensors.len(), 1);
-        assert_eq!(wiring.sensors[0].sda, 22);
-        assert_eq!(wiring.sensors[0].scl, 23);
+        assert_eq!(wiring.sensors[0].bus, I2cBus::Board { scl: 23, sda: 22 });
     }
     #[test]
     fn knob_needs_power_and_an_adc_pin() {
@@ -568,8 +681,11 @@ mod tests {
         assert!(wiring(&[power[0], power[1], ("SIG", "GPIO18")]).is_err());
         assert!(wiring(&[power[0], power[1], ("SIG", "3V3")]).is_err());
     }
-    /// A board, two knobs and two ADCs, all powered and the ADCs on one bus.
-    fn external_adcs(extra: &[(&str, &str)]) -> Result<Wiring, String> {
+    /// A board with these parts, all powered, and these wires.
+    fn powered_circuit(
+        parts: &[(&str, PartKind)],
+        wires: &[(&str, &str)],
+    ) -> Result<Wiring, String> {
         let end = |name: &str| {
             let (component, pin) = name.split_once('.').unwrap();
             PinRef {
@@ -580,26 +696,19 @@ mod tests {
         let mut layout = Layout::default();
         layout.components.retain(|p| p.kind == PartKind::Board);
         layout.connections.clear();
-        let mut wires = vec![];
-        for (id, kind) in [
-            ("k0", PartKind::Knob),
-            ("k1", PartKind::Knob),
-            ("adc", PartKind::Ads1115),
-            ("adc2", PartKind::Ads1115),
-        ] {
+        for (id, kind) in parts {
             layout.components.push(Component {
-                id: id.into(),
-                kind,
+                id: (*id).into(),
+                kind: *kind,
                 position: (0., 0.),
             });
-            wires.push((format!("{id}.VCC"), "board.3V3"));
-            wires.push((format!("{id}.GND"), "board.GND"));
-            if kind == PartKind::Ads1115 {
-                wires.push((format!("{id}.SDA"), "board.GPIO22"));
-                wires.push((format!("{id}.SCL"), "board.GPIO23"));
+            for (pin, supply) in [("VCC", "board.3V3"), ("GND", "board.GND")] {
+                layout.connections.push(Connection {
+                    from: end(&format!("{id}.{pin}")),
+                    to: end(supply),
+                });
             }
         }
-        wires.extend(extra.iter().map(|(from, to)| (from.to_string(), *to)));
         layout
             .connections
             .extend(wires.iter().map(|(from, to)| Connection {
@@ -607,6 +716,89 @@ mod tests {
                 to: end(to),
             }));
         layout.wiring()
+    }
+    /// Two knobs, and two ADCs on one bus.
+    fn external_adcs(extra: &[(&str, &str)]) -> Result<Wiring, String> {
+        let bus = [
+            ("adc.SDA", "board.GPIO22"),
+            ("adc.SCL", "board.GPIO23"),
+            ("adc2.SDA", "board.GPIO22"),
+            ("adc2.SCL", "board.GPIO23"),
+        ];
+        powered_circuit(
+            &[
+                ("k0", PartKind::Knob),
+                ("k1", PartKind::Knob),
+                ("adc", PartKind::Ads1115),
+                ("adc2", PartKind::Ads1115),
+            ],
+            &[&bus, extra].concat(),
+        )
+    }
+    /// A switch on the board's bus, two sensors and an OLED.
+    fn switched(extra: &[(&str, &str)]) -> Result<Wiring, String> {
+        let bus = [("mux.SDA", "board.GPIO22"), ("mux.SCL", "board.GPIO23")];
+        powered_circuit(
+            &[
+                ("t0", PartKind::Sht31),
+                ("t1", PartKind::Sht31),
+                ("oled", PartKind::Oled),
+                ("mux", PartKind::Tca9548a),
+            ],
+            &[&bus, extra].concat(),
+        )
+    }
+    #[test]
+    fn switch_channels_separate_sensors_at_one_address() {
+        let wiring = switched(&[
+            ("t0.SCL", "mux.SC0"),
+            ("t0.SDA", "mux.SD0"),
+            ("t1.SCL", "mux.SC7"),
+            ("t1.SDA", "mux.SD7"),
+            ("mux.A0", "mux.VCC"),
+            ("mux.A2", "board.3V3"),
+        ])
+        .unwrap();
+        assert_eq!(wiring.switches[0].address, 0x75);
+        let channel = |channel| I2cBus::Channel {
+            switch: "mux".into(),
+            channel,
+        };
+        let buses: Vec<_> = wiring.sensors.into_iter().map(|t| t.bus).collect();
+        assert_eq!(buses, [channel(0), channel(7)]);
+    }
+    #[test]
+    fn switch_rejects_buses_that_cannot_work() {
+        let on = |sensor: &'static str, scl, sda| {
+            let pins = match sensor {
+                "t0" => ("t0.SCL", "t0.SDA"),
+                "t1" => ("t1.SCL", "t1.SDA"),
+                _ => ("oled.SCL", "oled.SDA"),
+            };
+            [(pins.0, scl), (pins.1, sda)]
+        };
+        let t0 = on("t0", "mux.SC0", "mux.SD0");
+        assert!(switched(&t0).is_ok());
+        for wires in [
+            [t0, on("t1", "mux.SC0", "mux.SD0")].concat(),
+            on("t0", "mux.SC0", "mux.SD1").to_vec(),
+            on("t0", "mux.SC0", "board.GPIO22").to_vec(),
+            on("oled", "mux.SC0", "mux.SD0").to_vec(),
+            [&t0[..], &[("mux.SC1", "mux.SC0")]].concat(),
+            [&t0[..], &[("mux.SC0", "board.GPIO0")]].concat(),
+            vec![("mux.A1", "board.GPIO0")],
+        ] {
+            assert!(switched(&wires).is_err(), "{wires:?}");
+        }
+    }
+    #[test]
+    fn sensors_behind_an_unconnected_switch_are_out_of_reach() {
+        let wiring = powered_circuit(
+            &[("t0", PartKind::Sht31), ("mux", PartKind::Tca9548a)],
+            &[("t0.SCL", "mux.SC0"), ("t0.SDA", "mux.SD0")],
+        )
+        .unwrap();
+        assert!(wiring.sensors.is_empty());
     }
     #[test]
     fn external_adc_reads_knobs_without_a_board_pin() {

@@ -112,7 +112,7 @@ fn address_after(line: &str, announcement: &str) -> Option<SocketAddr> {
 
 #[derive(Default)]
 pub struct EspEmulator {
-    sensor_readings: Arc<Mutex<std::collections::HashMap<String, crate::domain::sht31::Reading>>>,
+    sensor_readings: std::collections::HashMap<String, crate::domain::sht31::Reading>,
     button_pins: std::collections::HashMap<String, u8>,
     pressed_buttons: std::collections::HashSet<String>,
     gpio: Arc<Mutex<Option<TcpStream>>>,
@@ -171,6 +171,9 @@ impl Simulator for EspEmulator {
             for (id, percent) in &self.knob_positions {
                 controls.turn(id, *percent);
             }
+            for (id, reading) in &self.sensor_readings {
+                controls.sense(id, *reading);
+            }
         }
         thread::spawn(move || {
             for line in io::BufReader::new(stdout).lines() {
@@ -184,7 +187,6 @@ impl Simulator for EspEmulator {
                 }
             }
         });
-        let readings = self.sensor_readings.clone();
         let gpio = self.gpio.clone();
         let clock = self.clock.clone();
         thread::spawn(move || {
@@ -224,7 +226,6 @@ impl Simulator for EspEmulator {
                 .collect();
             *gpio.lock().unwrap() = s.try_clone().ok();
             let _ = tx.send_blocking(SimulationEvent::started());
-            let mut sensor = crate::domain::sht31::Sht31::default();
             let mut display = crate::domain::ssd1306::Ssd1306::default();
             let mut lcds: Vec<_> = wiring
                 .lcds
@@ -244,14 +245,6 @@ impl Simulator for EspEmulator {
                                 display.frame(),
                             ));
                             (true, vec![0; read_len.min(4096)])
-                        } else if addr == 0x44 && !wiring.sensors.is_empty() {
-                            let value = readings
-                                .lock()
-                                .unwrap()
-                                .get(&wiring.sensors[0].id)
-                                .copied()
-                                .unwrap_or_default();
-                            sensor.transfer(write, read_len, value)
                         } else {
                             (false, vec![])
                         };
@@ -334,10 +327,10 @@ impl Simulator for EspEmulator {
         if !reading.temperature.is_finite() || !reading.humidity.is_finite() {
             return Err(io::Error::other("Invalid sensor reading"));
         }
-        self.sensor_readings
-            .lock()
-            .unwrap()
-            .insert(id.into(), reading);
+        self.sensor_readings.insert(id.into(), reading);
+        if let Some(controls) = &self.controls {
+            controls.sense(id, reading);
+        }
         Ok(())
     }
     fn set_knob(&mut self, id: &str, percent: u8) {

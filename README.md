@@ -67,7 +67,7 @@ source assets and firmware build.
 - Second LED and resistor on GPIO21/D3, faded by the LEDC peripheral.
 - Knob: VCC→3V3, GND→GND, SIG→GPIO0/D0. Drag it up or down, or scroll on it, to turn it.
 - OLED: VCC→3V3, GND→GND, SDA→GPIO22/D4, SCL→GPIO23/D5, address 0x3C.
-- SHT31: same power and I2C pins, address 0x44. Its canvas controls adjust
+- SHT31: same power and I2C pins, address 0x44, one per bus. Its canvas controls adjust
   temperature/humidity; readings are session controls and are not saved.
 
 The demo firmware draws a mountain image, toggles the LED, reads the button, and
@@ -129,6 +129,27 @@ espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/r
 
 A conversion takes no time in the simulator, and the comparator (ALERT/RDY pin) is not
 simulated. `cargo run --bin adc_probe` checks the readings end to end.
+
+## TCA9548A I2C switch
+
+"Add I2C switch" places an eight-channel switch, for parts that have the same address.
+Wire VCC→3V3, GND→GND, and SCL and SDA to any two GPIOs, then a part's SCL and SDA to
+SCn and SDn of a channel. The address is 0x70, plus 1, 2 and 4 for A0, A1 and A2 at VCC.
+SHT31s and ADS1115s work behind a channel; OLEDs and further switches do not. As on a
+real one, every channel starts closed: firmware writes a byte with a bit for each channel
+to open. The reset pin is not simulated.
+
+`examples/c6-switch-demo` lists the addresses on each channel, then prints the readings
+of two SHT31s, both at 0x44, whenever one changes:
+
+```sh
+cd examples/c6-switch-demo
+cargo build --release --locked
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-switch-demo target/c6-switch-demo.bin
+../../target/debug/esp-sim   # after `cargo build --bin esp-sim` in the repository root
+```
+
+`cargo run --bin switch_probe` checks it end to end.
 
 `cargo run --bin peripheral_probe` checks OLED image bytes and sensor readings with
 the real emulator, and `cargo run --bin lifecycle_probe` checks chip reset, two

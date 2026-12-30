@@ -298,6 +298,7 @@ impl Studio {
             crate::domain::PartKind::WaveshareLcd35F => "lcd",
             crate::domain::PartKind::Knob => "knob",
             crate::domain::PartKind::Ads1115 => "adc",
+            crate::domain::PartKind::Tca9548a => "switch",
             _ => "button",
         };
         let mut number = 1;

@@ -2,10 +2,10 @@
 //! channel while the firmware runs.
 use crate::{
     application::SimulationEvent,
-    domain::{AnalogSource, Wiring},
+    domain::{AnalogSource, I2cBus, Wiring, sht31::Reading},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{self, BufRead, BufReader, Write},
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
@@ -20,10 +20,10 @@ use std::{
 /// Nets from here up join parts to one another; lower numbers are GPIOs.
 const FIRST_PART_NET: usize = 64;
 /// What an ADC input wired to 3V3 reads.
-const SUPPLY_MILLIVOLTS: u32 = 3300;
+const SUPPLY_MILLIVOLTS: f32 = 3300.;
 
 /// A value to give a part: its name, what to set, and to what.
-type Setting = (String, &'static str, u32);
+type Setting = (String, &'static str, f32);
 
 /// A board file that exists until esp-emu has read it.
 struct BoardFile(PathBuf);
@@ -46,6 +46,58 @@ impl Drop for BoardFile {
     }
 }
 
+/// What goes into a board file.
+#[derive(Default)]
+struct Board {
+    parts: serde_json::Map<String, serde_json::Value>,
+    /// The parts on each net where they have to hear one another.
+    nets: BTreeMap<usize, Vec<String>>,
+    /// How many nets have a number of their own instead of a GPIO's.
+    part_nets: usize,
+    /// The SCL and SDA nets of each switch channel in use.
+    channels: BTreeMap<(String, u8), (usize, usize)>,
+}
+impl Board {
+    fn new_net(&mut self) -> usize {
+        self.part_nets += 1;
+        FIRST_PART_NET + self.part_nets - 1
+    }
+    fn join(&mut self, net: usize, part: &str) {
+        let parts = self.nets.entry(net).or_default();
+        if !parts.iter().any(|other| other == part) {
+            parts.push(part.into());
+        }
+    }
+    /// The SCL and SDA nets for a part on this bus.
+    fn bus(&mut self, bus: &I2cBus, part: &str) -> (usize, usize) {
+        let (switch, channel) = match bus {
+            I2cBus::Board { scl, sda } => return ((*scl).into(), (*sda).into()),
+            I2cBus::Channel { switch, channel } => (switch, *channel),
+        };
+        let key = (switch.clone(), channel);
+        let (scl, sda) = match self.channels.get(&key) {
+            Some(nets) => *nets,
+            None => {
+                let nets = (self.new_net(), self.new_net());
+                self.channels.insert(key, nets);
+                nets
+            }
+        };
+        self.join(scl, part);
+        self.join(sda, part);
+        (scl, sda)
+    }
+    fn into_json(self) -> serde_json::Value {
+        let wires: Vec<_> = self
+            .nets
+            .iter()
+            .filter(|(_, parts)| parts.len() > 1)
+            .map(|(net, parts)| serde_json::json!({ "type": "net", "net": net, "parts": parts }))
+            .collect();
+        serde_json::json!({ "parts": self.parts, "wires": wires })
+    }
+}
+
 /// The parts of one circuit.
 pub(super) struct Parts {
     file: BoardFile,
@@ -54,7 +106,7 @@ pub(super) struct Parts {
     /// Set once, when the simulation starts.
     initial: Vec<Setting>,
 }
-/// Turns knobs in a running simulation, without waiting for it. Closes when dropped.
+/// Operates the parts of a running simulation, without waiting for it. Closes when dropped.
 pub(super) struct Controls {
     names: HashMap<String, String>,
     settings: mpsc::Sender<Setting>,
@@ -62,31 +114,52 @@ pub(super) struct Controls {
 impl Parts {
     /// None if the circuit has no parts for esp-emu to run.
     pub(super) fn new(modules: &Path, wiring: &Wiring) -> io::Result<Option<Self>> {
-        if wiring.knobs.is_empty() && wiring.adcs.is_empty() {
+        if wiring.knobs.is_empty()
+            && wiring.sensors.is_empty()
+            && wiring.adcs.is_empty()
+            && wiring.switches.is_empty()
+        {
             return Ok(None);
         }
         // A relative module path would be taken from the board file's folder.
         let modules = std::path::absolute(modules)?;
-        let mut parts = serde_json::Map::new();
+        let mut board = Board::default();
         let mut names = HashMap::new();
-        let mut knob_nets = vec![];
+        let mut initial = vec![];
+        let mut wipers = HashMap::new();
         for (index, knob) in wiring.knobs.iter().enumerate() {
             let name = format!("knob{index}");
-            let net = knob.pin.map_or(FIRST_PART_NET + index, usize::from);
-            parts.insert(
+            let net = match knob.pin {
+                Some(pin) => pin.into(),
+                None => board.new_net(),
+            };
+            board.join(net, &name);
+            wipers.insert(&knob.id, net);
+            board.parts.insert(
                 name.clone(),
                 serde_json::json!({
                     "module": modules.join("potentiometer.wasm"),
                     "pins": { "W": net },
                 }),
             );
-            knob_nets.push((&knob.id, net, vec![name.clone()]));
             names.insert(knob.id.clone(), name);
         }
-        let mut initial = vec![];
+        for (index, sensor) in wiring.sensors.iter().enumerate() {
+            let name = format!("sensor{index}");
+            let (scl, sda) = board.bus(&sensor.bus, &name);
+            board.parts.insert(
+                name.clone(),
+                serde_json::json!({
+                    "module": modules.join("sht31.wasm"),
+                    "pins": { "SCL": scl, "SDA": sda },
+                }),
+            );
+            names.insert(sensor.id.clone(), name);
+        }
         for (index, adc) in wiring.adcs.iter().enumerate() {
             let name = format!("adc{index}");
-            let mut pins = serde_json::json!({ "SCL": adc.scl, "SDA": adc.sda });
+            let (scl, sda) = board.bus(&adc.bus, &name);
+            let mut pins = serde_json::json!({ "SCL": scl, "SDA": sda });
             let inputs = [("A0", "a0"), ("A1", "a1"), ("A2", "a2"), ("A3", "a3")];
             for (source, (pin, setting)) in adc.inputs.iter().zip(inputs) {
                 match source {
@@ -96,17 +169,14 @@ impl Parts {
                     }
                     AnalogSource::Knob(id) => {
                         // A knob without power drives nothing, so it has no net.
-                        let knob = knob_nets.iter_mut().find(|(knob, ..)| *knob == id);
-                        if let Some((_, net, members)) = knob {
+                        if let Some(net) = wipers.get(id) {
                             pins[pin] = (*net).into();
-                            if !members.contains(&name) {
-                                members.push(name.clone());
-                            }
+                            board.join(*net, &name);
                         }
                     }
                 }
             }
-            parts.insert(
+            board.parts.insert(
                 name,
                 serde_json::json!({
                     "module": modules.join("ads1115.wasm"),
@@ -115,14 +185,28 @@ impl Parts {
                 }),
             );
         }
-        let wires: Vec<_> = knob_nets
-            .iter()
-            .filter(|(.., members)| members.len() > 1)
-            .map(|(_, net, members)| {
-                serde_json::json!({ "type": "net", "net": net, "parts": members })
-            })
-            .collect();
-        let file = BoardFile::write(&serde_json::json!({ "parts": parts, "wires": wires }))?;
+        // Last, when it is known which channels are in use.
+        for (index, switch) in wiring.switches.iter().enumerate() {
+            let name = format!("switch{index}");
+            let mut pins = serde_json::json!({ "SCL": switch.scl, "SDA": switch.sda });
+            for ((id, channel), (scl, sda)) in board.channels.clone() {
+                if id == switch.id {
+                    pins[format!("SC{channel}")] = scl.into();
+                    pins[format!("SD{channel}")] = sda.into();
+                    board.join(scl, &name);
+                    board.join(sda, &name);
+                }
+            }
+            board.parts.insert(
+                name,
+                serde_json::json!({
+                    "module": modules.join("tca9548a.wasm"),
+                    "pins": pins,
+                    "addr": switch.address,
+                }),
+            );
+        }
+        let file = BoardFile::write(&board.into_json())?;
         Ok(Some(Self {
             file,
             names,
@@ -167,10 +251,15 @@ impl Parts {
 }
 impl Controls {
     pub(super) fn turn(&self, id: &str, percent: u8) {
+        self.set(id, "position", percent.into());
+    }
+    pub(super) fn sense(&self, id: &str, reading: Reading) {
+        self.set(id, "temperature", reading.temperature);
+        self.set(id, "humidity", reading.humidity);
+    }
+    fn set(&self, id: &str, setting: &'static str, value: f32) {
         if let Some(name) = self.names.get(id) {
-            let _ = self
-                .settings
-                .send((name.clone(), "position", percent.into()));
+            let _ = self.settings.send((name.clone(), setting, value));
         }
     }
 }

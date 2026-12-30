@@ -1,0 +1,160 @@
+{
+  "version": 2,
+  "firmware": "target/c6-switch-demo.bin",
+  "components": [
+    {
+      "id": "board",
+      "kind": "esp32c6",
+      "position": [
+        25,
+        60
+      ]
+    },
+    {
+      "id": "switch",
+      "kind": "tca9548a",
+      "position": [
+        430,
+        40
+      ]
+    },
+    {
+      "id": "sensor0",
+      "kind": "sht31",
+      "position": [
+        625,
+        40
+      ]
+    },
+    {
+      "id": "sensor1",
+      "kind": "sht31",
+      "position": [
+        625,
+        300
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "switch",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor0",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor1",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "switch",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor0",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor1",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "switch",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO23"
+      }
+    },
+    {
+      "from": {
+        "component": "switch",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO22"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor0",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "switch",
+        "pin": "SC0"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor0",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "switch",
+        "pin": "SD0"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor1",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "switch",
+        "pin": "SC1"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor1",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "switch",
+        "pin": "SD1"
+      }
+    }
+  ]
+}
