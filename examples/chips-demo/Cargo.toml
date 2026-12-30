@@ -1,0 +1,31 @@
+[package]
+edition = "2024"
+name = "chips-demo"
+rust-version = "1.95"
+version = "0.1.0"
+
+[[bin]]
+name = "chips-demo"
+path = "src/bin/main.rs"
+
+# Exactly one; build.sh picks it together with the target.
+[features]
+esp32p4 = ["esp-hal/esp32p4", "esp-bootloader-esp-idf/esp32p4", "esp-println/esp32p4"]
+esp32s3 = ["esp-hal/esp32s3", "esp-bootloader-esp-idf/esp32s3", "esp-println/esp32s3"]
+esp32s31 = ["esp-hal/esp32s31", "esp-bootloader-esp-idf/esp32s31", "esp-println/esp32s31"]
+
+[dependencies]
+# Support for the ESP32-P4 and ESP32-S31 is still unstable.
+esp-hal = { version = "~1.2.2", features = ["unstable"] }
+esp-bootloader-esp-idf = "0.6.0"
+esp-println = { version = "0.18.0", default-features = false, features = ["uart", "critical-section"] }
+critical-section = "1.2.0"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"

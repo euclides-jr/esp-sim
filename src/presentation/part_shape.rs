@@ -1,11 +1,12 @@
 //! Size of each part on the canvas and where its pins sit. Pins are always on an edge,
 //! facing out, so wires never need to enter a part; their labels go inside.
 use super::wire_router::{Rect, Side, Terminal};
-use crate::domain::{Component, Layout, PartKind, PinRef};
+use crate::domain::{Component, Layout, PartKind, PinRef, board::Board};
 
 pub(super) fn size(kind: PartKind) -> (f32, f32) {
     match kind {
-        PartKind::Board => (340., 320.),
+        PartKind::Board(board) if board.is_xiao() => (340., 320.),
+        PartKind::Board(board) => (300., 50. + PIN_PITCH * board.left_pins() as f32),
         PartKind::Led => (110., 130.),
         PartKind::Button => (170., 140.),
         PartKind::Resistor => (150., 80.),
@@ -38,7 +39,7 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
     let index = part.kind.pins().iter().position(|name| *name == pin)? as f32;
     let (w, h) = size(part.kind);
     let (side, along) = match part.kind {
-        PartKind::Board => board_pin(pin)?,
+        PartKind::Board(board) => board_pin(board, pin)?,
         PartKind::Led => (Side::Bottom, if pin == "C" { 35. } else { 75. }),
         PartKind::Button => (left_or_right(index), 75.),
         PartKind::Resistor => (left_or_right(index), 34.),
@@ -85,47 +86,47 @@ pub(super) fn find(layout: &Layout, pin: &PinRef) -> Option<Terminal> {
 fn left_or_right(index: f32) -> Side {
     if index == 0. { Side::Left } else { Side::Right }
 }
-/// Pads keep the vertical positions they have in the artwork.
-/// Header mapping: https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/#pin-map
-/// Connector centers: assets/seeed/xiao-esp32c6.svg, rotated clockwise with the artwork.
-fn board_pin(pin: &str) -> Option<(Side, f32)> {
-    let row = |x: f32| BOARD_ART.1 + (x - 51.506439) * 240. / 23.395663;
-    Some(match pin {
-        "GPIO0" => (Side::Left, row(56.431179)),
-        "GPIO1" => (Side::Left, row(58.944271)),
-        "GPIO2" => (Side::Left, row(61.474659)),
-        "GPIO21" => (Side::Left, row(64.011963)),
-        "GPIO22" => (Side::Left, row(66.55619)),
-        "GPIO23" => (Side::Left, row(69.065826)),
-        "GPIO16" => (Side::Left, row(71.592758)),
-        "GND" => (Side::Right, row(58.985424)),
-        "3V3" => (Side::Right, row(61.510921)),
-        "GPIO18" => (Side::Right, row(64.028656)),
-        "GPIO20" => (Side::Right, row(66.553314)),
-        "GPIO19" => (Side::Right, row(69.072739)),
-        "GPIO17" => (Side::Right, row(71.580101)),
-        // Not on the header; only the chip has it.
-        "GPIO3" => (Side::Bottom, 270.),
-        _ => return None,
-    })
+/// Distance between the pins of the boards that are drawn without artwork.
+const PIN_PITCH: f32 = 26.;
+fn board_pin(board: Board, pin: &str) -> Option<(Side, f32)> {
+    let pins = board.pins();
+    let index = pins.iter().position(|name| *name == pin)?;
+    if !board.is_xiao() {
+        let left = board.left_pins();
+        return Some(match index.checked_sub(left) {
+            None => (Side::Left, 36. + PIN_PITCH * index as f32),
+            Some(row) => (Side::Right, 36. + PIN_PITCH * row as f32),
+        });
+    }
+    // Pads keep the vertical positions they have in the artwork.
+    // Connector centers: assets/seeed/xiao-esp32c6.svg, rotated clockwise with the artwork.
+    let (side, x) = match board.label(pin) {
+        Some("D0") => (Side::Left, 56.431179),
+        Some("D1") => (Side::Left, 58.944271),
+        Some("D2") => (Side::Left, 61.474659),
+        Some("D3") => (Side::Left, 64.011963),
+        Some("D4") => (Side::Left, 66.55619),
+        Some("D5") => (Side::Left, 69.065826),
+        Some("D6") => (Side::Left, 71.592758),
+        Some("GND") => (Side::Right, 58.985424),
+        Some("3V3") => (Side::Right, 61.510921),
+        Some("D10") => (Side::Right, 64.028656),
+        Some("D9") => (Side::Right, 66.553314),
+        Some("D8") => (Side::Right, 69.072739),
+        Some("D7") => (Side::Right, 71.580101),
+        _ => return Some((Side::Bottom, 270.)),
+    };
+    Some((side, BOARD_ART.1 + (x - 51.506439) * 240. / 23.395663))
 }
 pub(super) fn label(kind: PartKind, pin: &str) -> String {
-    let header = match (kind, pin) {
+    match kind {
         // The two leads look alike and are interchangeable.
-        (PartKind::Resistor, _) => return String::new(),
-        (PartKind::Board, "GPIO0") => "D0",
-        (PartKind::Board, "GPIO1") => "D1",
-        (PartKind::Board, "GPIO2") => "D2",
-        (PartKind::Board, "GPIO21") => "D3",
-        (PartKind::Board, "GPIO22") => "D4",
-        (PartKind::Board, "GPIO23") => "D5",
-        (PartKind::Board, "GPIO16") => "D6",
-        (PartKind::Board, "GPIO17") => "D7",
-        (PartKind::Board, "GPIO19") => "D8",
-        (PartKind::Board, "GPIO20") => "D9",
-        (PartKind::Board, "GPIO18") => "D10",
-        (PartKind::Board, "GPIO3") => return "GPIO3 (internal)".into(),
-        _ => return pin.into(),
-    };
-    format!("{header} {pin}")
+        PartKind::Resistor => String::new(),
+        PartKind::Board(board) => match board.label(pin) {
+            Some(label) if label != pin => format!("{label} {pin}"),
+            None if board.is_xiao() => format!("{pin} (internal)"),
+            _ => pin.into(),
+        },
+        _ => pin.into(),
+    }
 }

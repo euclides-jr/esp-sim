@@ -1,0 +1,9 @@
+[target.xtensa-esp32s3-none-elf]
+rustflags = ["-C", "link-arg=-nostartfiles"]
+
+[target.riscv32imafc-unknown-none-elf]
+rustflags = ["-C", "force-frame-pointers"]
+
+# Only the esp toolchain needs this; stable ignores it.
+[unstable]
+build-std = ["core"]

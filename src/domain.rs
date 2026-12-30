@@ -1,3 +1,5 @@
+#[path = "domain/board.rs"]
+pub mod board;
 #[path = "domain/light.rs"]
 pub mod light;
 #[path = "domain/module.rs"]
@@ -8,14 +10,12 @@ pub mod reading;
 pub mod ssd1306;
 #[path = "domain/st77xx.rs"]
 pub mod st77xx;
+use board::Board;
 use std::collections::HashSet;
-
-/// The ESP32-C6 has ADC channels on GPIO0 to GPIO6.
-const LAST_ADC_GPIO: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartKind {
-    Board,
+    Board(Board),
     Led,
     Button,
     Resistor,
@@ -46,10 +46,7 @@ impl PartKind {
     }
     pub fn pins(self) -> &'static [&'static str] {
         match self {
-            Self::Board => &[
-                "GPIO0", "GPIO1", "GPIO2", "GPIO21", "GPIO22", "GPIO23", "GPIO16", "GPIO17",
-                "GPIO19", "GPIO20", "GPIO18", "GND", "3V3", "GPIO3",
-            ],
+            Self::Board(board) => board.pins(),
             Self::Led => &["A", "C"],
             Self::Button => &["A", "B"],
             Self::Resistor => &["1", "2"],
@@ -94,7 +91,7 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         let components = [
-            ("board", PartKind::Board, (80., 100.)),
+            ("board", PartKind::Board(Board::default()), (80., 100.)),
             ("led", PartKind::Led, (540., 140.)),
             ("button", PartKind::Button, (540., 360.)),
         ]
@@ -138,6 +135,35 @@ impl Layout {
             .expect("validated demo component")
             .position
     }
+    pub fn board(&self) -> Board {
+        let boards = self.components.iter().filter_map(|part| match part.kind {
+            PartKind::Board(board) => Some(board),
+            _ => None,
+        });
+        boards.last().unwrap_or_default()
+    }
+    /// Puts another board in place of this one, and wires to the pins that take the place
+    /// of the old ones. Returns how many wires had to go because there is no such pin.
+    pub fn change_board(&mut self, board: Board) -> usize {
+        let old = self.board();
+        for part in &mut self.components {
+            if matches!(part.kind, PartKind::Board(_)) {
+                part.kind = PartKind::Board(board);
+            }
+        }
+        let before = self.connections.len();
+        self.connections.retain_mut(|wire| {
+            [&mut wire.from, &mut wire.to]
+                .into_iter()
+                .filter(|end| end.component == "board")
+                .all(|end| {
+                    let pin = old.counterpart(&end.pin, board);
+                    end.pin = pin.unwrap_or_default().into();
+                    pin.is_some()
+                })
+        });
+        before - self.connections.len()
+    }
     pub fn validate(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         for part in &self.components {
@@ -151,13 +177,13 @@ impl Layout {
         if self
             .components
             .iter()
-            .filter(|p| p.kind == PartKind::Board)
+            .filter(|p| matches!(p.kind, PartKind::Board(_)))
             .count()
             != 1
             || !self
                 .components
                 .iter()
-                .any(|p| p.id == "board" && p.kind == PartKind::Board)
+                .any(|p| p.id == "board" && matches!(p.kind, PartKind::Board(_)))
         {
             return Err("Exactly one board instance named board is required".into());
         }
@@ -299,6 +325,7 @@ pub struct ModuleRoute {
 }
 #[derive(Clone, Default, PartialEq)]
 pub struct Wiring {
+    pub board: Board,
     pub lcds: Vec<SpiDisplayRoute>,
     pub displays: Vec<DisplayRoute>,
     pub sensors: Vec<SensorRoute>,
@@ -377,7 +404,7 @@ impl Layout {
                     .filter(|(id, _)| {
                         self.components
                             .iter()
-                            .any(|c| c.id == *id && c.kind == PartKind::Board)
+                            .any(|c| c.id == *id && matches!(c.kind, PartKind::Board(_)))
                     })
                     .collect();
                 if board_pins.len() > 1 {
@@ -406,7 +433,10 @@ impl Layout {
                     .connected_pins((id, "VCC"), false)
                     .contains(&("board".into(), "3V3".into()))
         };
-        let mut wiring = Wiring::default();
+        let mut wiring = Wiring {
+            board: self.board(),
+            ..Default::default()
+        };
         for part in &self.components {
             match part.kind {
                 PartKind::Led if grounded(&part.id, "C") => {
@@ -500,8 +530,13 @@ impl Layout {
                 }
                 PartKind::Knob if powered(&part.id) => {
                     let pin = gpio(&part.id, "SIG");
-                    if pin.is_some_and(|pin| pin > LAST_ADC_GPIO) {
-                        return Err("A knob needs an ADC pin: D0, D1, D2 or GPIO3".into());
+                    if pin.is_some_and(|pin| !wiring.board.has_adc(pin)) {
+                        let gpios = wiring.board.pins().iter().filter(|name| {
+                            let gpio = name.strip_prefix("GPIO").and_then(|gpio| gpio.parse().ok());
+                            gpio.is_some_and(|gpio| wiring.board.has_adc(gpio))
+                        });
+                        let gpios: Vec<_> = gpios.copied().collect();
+                        return Err(format!("A knob needs an ADC pin: {}", gpios.join(", ")));
                     }
                     self.check_wiper(&part.id)?;
                     wiring.knobs.push(KnobRoute {
@@ -789,7 +824,9 @@ mod tests {
             }
         };
         let mut layout = Layout::default();
-        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout
+            .components
+            .retain(|p| matches!(p.kind, PartKind::Board(_)));
         layout.connections.clear();
         for (id, kind) in parts {
             layout.components.push(Component {
@@ -939,7 +976,9 @@ mod tests {
     #[test]
     fn lcd_routes_when_powered_and_reset_is_optional() {
         let mut layout = Layout::default();
-        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout
+            .components
+            .retain(|p| matches!(p.kind, PartKind::Board(_)));
         layout.connections.clear();
         layout.components.push(Component {
             id: "lcd".into(),
@@ -987,6 +1026,16 @@ mod tests {
             "the switch is optional"
         );
         assert!(encoder(&[clk, dt, ("e.SW", "board.GPIO1")]).is_err());
+    }
+    #[test]
+    fn another_board_keeps_the_wires_it_has_pins_for() {
+        let mut layout = Layout::default();
+        // D2 is GPIO2 here and GPIO3 there, and the C6's own GPIO3 is on no header.
+        assert_eq!(layout.change_board(Board::XiaoEsp32S3), 1);
+        assert_eq!(layout.wiring().unwrap().leds, [("led".into(), 3)]);
+        assert_eq!(layout.change_board(Board::Esp32P4FunctionEv), 0);
+        assert_eq!(layout.wiring().unwrap().leds, [("led".into(), 3)]);
+        assert_eq!(layout.wiring().unwrap().board.chip(), "ESP32-P4");
     }
     #[test]
     fn two_oleds_need_different_addresses() {
@@ -1131,7 +1180,9 @@ mod tests {
     #[test]
     fn board_only_is_a_valid_disconnected_project() {
         let mut layout = Layout::default();
-        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout
+            .components
+            .retain(|p| matches!(p.kind, PartKind::Board(_)));
         layout.connections.clear();
         let wiring = layout.wiring().unwrap();
         assert!(wiring.leds.is_empty());

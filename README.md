@@ -200,3 +200,30 @@ espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/r
 
 Then open its `circuit.json` in ESP Studio and press F5. The end-to-end check is
 `cargo run --bin parts_probe`.
+
+## Other boards and chips
+
+Select the board on the canvas to put another one in its place:
+
+| Board | Chip | Knobs (ADC) on |
+| --- | --- | --- |
+| XIAO ESP32C6 | ESP32-C6 | GPIO0–GPIO3 |
+| XIAO ESP32S3 | ESP32-S3 | GPIO1–GPIO9 |
+| ESP32-P4 Function EV Board | ESP32-P4 | GPIO20–GPIO23, GPIO53, GPIO54 |
+| ESP32-S31-Function-CoreBoard-1 | ESP32-S31 | GPIO42–GPIO49 |
+
+Wires move to the matching pins: the same place on the header between the two XIAO boards,
+the same GPIO otherwise. Wires without a matching pin are removed, and undo brings them
+back. Firmware has to be built for the chip, so select one with the Firmware button.
+
+`examples/chips-demo` blinks an LED, reads a button, and reads an SHT31 on the last three.
+The ESP32-S3 needs Espressif's Rust toolchain (`espup install`); the others use stable Rust:
+
+```sh
+examples/chips-demo/build.sh            # or only some: build.sh esp32p4
+cd examples/chips-demo/esp32p4
+cargo run --bin esp-sim
+```
+
+The end-to-end check of all three is `cargo run --bin chips_probe`. These chips have only
+been tested in the emulator, with the parts named here.

@@ -1,5 +1,5 @@
 use super::{wire_router::Side, *};
-use crate::domain::PartKind;
+use crate::domain::{PartKind, board::Board};
 use gpui::{IntoElement, Render, SharedString, Window, div, px, rgb};
 pub(super) fn label(t: impl Into<SharedString>, c: u32) -> impl IntoElement {
     div().text_sm().text_color(rgb(c)).child(t.into())
@@ -22,7 +22,12 @@ const CATALOG: [(&str, PartKind); 14] = [
 ];
 fn describe(kind: PartKind) -> &'static str {
     match kind {
-        PartKind::Board => "XIAO ESP32C6 · esp-hal firmware",
+        PartKind::Board(Board::XiaoEsp32C6) => "XIAO ESP32C6 · all header pins",
+        PartKind::Board(Board::XiaoEsp32S3) => "XIAO ESP32S3 · all header pins",
+        PartKind::Board(Board::Esp32P4FunctionEv) => "ESP32-P4 Function EV Board · header J1",
+        PartKind::Board(Board::Esp32S31FunctionCore) => {
+            "ESP32-S31-Function-CoreBoard-1 · header J2"
+        }
         PartKind::Led => "Red LED · A / C",
         PartKind::Button => "Push button · A / B · hold to press, right-click to latch",
         PartKind::Resistor => "220 Ω · series connectivity only; no analog current model",
@@ -169,7 +174,7 @@ impl Render for Studio {
                             .w(px(170.))
                             .p_3()
                             .child("COMPONENTS")
-                            .child(label("ESP32-C6", 0xcbd0d9))
+                            .child(label(self.layout.board().chip(), 0xcbd0d9))
                             .children(CATALOG.map(|(name, kind)| {
                                 btn(name, 0x343943, move |v, c| v.add_part(kind, c), cx)
                             })),
@@ -227,12 +232,31 @@ impl Render for Studio {
                             .p_3()
                             .child("PROPERTIES")
                             .child(label(format!("Selected: {}", self.selected), 0x9ba3b1))
-                            .child(btn(
-                                "Remove selected part",
-                                0x343943,
-                                |v, c| v.remove_selected(c),
-                                cx,
-                            ))
+                            .children(
+                                // The board stays, but can be another one.
+                                (self.selected == "board")
+                                    .then(|| {
+                                        Board::ALL.map(|board| {
+                                            let used = self.layout.board() == board;
+                                            btn(
+                                                board.name(),
+                                                if used { 0x2f5f9e } else { 0x343943 },
+                                                move |v, c| v.change_board(board, c),
+                                                cx,
+                                            )
+                                        })
+                                    })
+                                    .into_iter()
+                                    .flatten(),
+                            )
+                            .children((self.selected != "board").then(|| {
+                                btn(
+                                    "Remove selected part",
+                                    0x343943,
+                                    |v, c| v.remove_selected(c),
+                                    cx,
+                                )
+                            }))
                             .child(label("Click two pins to connect", 0x9ba3b1))
                             .child(label("Right-click wire for options", 0x9ba3b1))
                             .child(label(
@@ -269,7 +293,10 @@ impl Render for Studio {
                             .child(btn("Save · Ctrl+S", 0x343943, |v, c| v.save_layout(c), cx))
                             .child(btn("Open · Ctrl+O", 0x343943, |v, c| v.open_layout(c), cx))
                             .child(label(
-                                describe(self.kind(&self.selected).unwrap_or(PartKind::Board)),
+                                describe(
+                                    self.kind(&self.selected)
+                                        .unwrap_or(PartKind::Board(Board::default())),
+                                ),
                                 0xd5d9df,
                             ))
                             .child(label(format!("Zoom: {:.0}%", z * 100.), 0x9ba3b1))

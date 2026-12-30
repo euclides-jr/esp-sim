@@ -230,7 +230,10 @@ impl Simulator for EspEmulator {
         check_version()?;
         let mut command = Command::new("esp-emu");
         command
-            .args(["--chip", "esp32c6", "--cosim-tcp", "127.0.0.1:0"])
+            // Its names for chips are Espressif's, in lower case and without the hyphen.
+            .arg("--chip")
+            .arg(wiring.board.chip().replace('-', "").to_lowercase())
+            .args(["--cosim-tcp", "127.0.0.1:0"])
             // The chosen port is only announced in the log, at this level.
             .env("RUST_LOG", "info")
             .arg("--firmware")

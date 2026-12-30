@@ -1,6 +1,7 @@
 use super::{Studio, part_shape};
 use crate::domain::{
     Component, PartKind,
+    board::Board,
     module::{Action, REMOTE_KEYS, Shown},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
@@ -26,7 +27,7 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
     let z = studio.zoom;
     let wokwi = studio.asset_root.join("wokwi");
     match part.kind {
-        PartKind::Board => body(studio, part, 0x26303a, cx)
+        PartKind::Board(Board::XiaoEsp32C6) => body(studio, part, 0x26303a, cx)
             .child(
                 gpui::img(studio.asset_root.join("seeed/xiao-esp32c6-vertical.png"))
                     .absolute()
@@ -36,6 +37,28 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                     .h(px(240. * z)),
             )
             .child(caption("XIAO ESP32C6", 278., z)),
+        PartKind::Board(board) => {
+            let (width, height) = part_shape::size(part.kind);
+            let art = (120., 130.);
+            body(studio, part, 0x26303a, cx)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px((width - art.0) / 2. * z))
+                        .top(px((height - art.1) / 2. * z))
+                        .w(px(art.0 * z))
+                        .h(px(art.1 * z))
+                        .rounded(px(8. * z))
+                        .bg(rgb(0x9aa3ad))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(15. * z))
+                        .text_color(rgb(0x1a1e25))
+                        .child(board.chip()),
+                )
+                .child(caption(board.name(), 6., z))
+        }
         PartKind::Led => {
             let brightness = studio.leds.get(&part.id).copied().unwrap_or(0.);
             let artwork = |file| artwork_at(wokwi.join(file), (31., 32.), (48., 60.), z);

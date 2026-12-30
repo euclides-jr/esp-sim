@@ -1,0 +1,138 @@
+{
+  "version": 2,
+  "firmware": "../target/chips-demo-esp32p4.bin",
+  "components": [
+    {
+      "id": "board",
+      "kind": "esp32-p4-function-ev-board",
+      "position": [
+        60,
+        40
+      ]
+    },
+    {
+      "id": "led",
+      "kind": "led",
+      "position": [
+        620,
+        40
+      ]
+    },
+    {
+      "id": "resistor",
+      "kind": "resistor",
+      "position": [
+        430,
+        60
+      ]
+    },
+    {
+      "id": "button",
+      "kind": "button",
+      "position": [
+        520,
+        220
+      ]
+    },
+    {
+      "id": "sensor",
+      "kind": "sht31",
+      "position": [
+        500,
+        420
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO20"
+      },
+      "to": {
+        "component": "resistor",
+        "pin": "1"
+      }
+    },
+    {
+      "from": {
+        "component": "resistor",
+        "pin": "2"
+      },
+      "to": {
+        "component": "led",
+        "pin": "A"
+      }
+    },
+    {
+      "from": {
+        "component": "led",
+        "pin": "C"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO21"
+      },
+      "to": {
+        "component": "button",
+        "pin": "A"
+      }
+    },
+    {
+      "from": {
+        "component": "button",
+        "pin": "B"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO7"
+      },
+      "to": {
+        "component": "sensor",
+        "pin": "SDA"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO8"
+      },
+      "to": {
+        "component": "sensor",
+        "pin": "SCL"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "sensor",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+use crate::domain::board::Board;
 use crate::{
     application::{LayoutStore, Project, Settings},
     domain::{Component, Connection, Layout, PartKind, PinRef, reading::Reading},
@@ -65,7 +66,12 @@ impl From<PinDocument> for PinRef {
 }
 fn kind_name(kind: PartKind) -> &'static str {
     match kind {
-        PartKind::Board => "esp32c6",
+        PartKind::Board(board) => match board {
+            Board::XiaoEsp32C6 => "esp32c6",
+            Board::XiaoEsp32S3 => "xiao-esp32s3",
+            Board::Esp32P4FunctionEv => "esp32-p4-function-ev-board",
+            Board::Esp32S31FunctionCore => "esp32-s31-function-coreboard-1",
+        },
         PartKind::Led => "led",
         PartKind::Button => "button",
         PartKind::Resistor => "resistor",
@@ -84,7 +90,10 @@ fn kind_name(kind: PartKind) -> &'static str {
 }
 fn parse_kind(name: &str) -> io::Result<PartKind> {
     match name {
-        "esp32c6" => Ok(PartKind::Board),
+        "esp32c6" => Ok(PartKind::Board(Board::XiaoEsp32C6)),
+        "xiao-esp32s3" => Ok(PartKind::Board(Board::XiaoEsp32S3)),
+        "esp32-p4-function-ev-board" => Ok(PartKind::Board(Board::Esp32P4FunctionEv)),
+        "esp32-s31-function-coreboard-1" => Ok(PartKind::Board(Board::Esp32S31FunctionCore)),
         "led" => Ok(PartKind::Led),
         "button" => Ok(PartKind::Button),
         "resistor" => Ok(PartKind::Resistor),

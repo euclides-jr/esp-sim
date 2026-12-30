@@ -2,6 +2,7 @@ use crate::{
     application::{LayoutStore, Pace, Project, Settings, SimulationEvent, Simulator},
     domain::{
         Layout, PartKind,
+        board::Board,
         module::{Action, Shown},
     },
 };
@@ -25,7 +26,6 @@ struct ComponentDrag {
     pointer: gpui::Point<gpui::Pixels>,
     recorded: bool,
 }
-const RUNNING: &str = "Running · ESP32-C6";
 /// What the speed button goes through.
 const SLOWDOWNS: [u32; 4] = [1, 2, 10, 100];
 
@@ -420,6 +420,25 @@ impl Studio {
         self.selected = id;
         cx.notify();
     }
+    fn change_board(&mut self, board: Board, cx: &mut Context<Self>) {
+        if self.layout.board() == board {
+            return;
+        }
+        self.history.record(&self.layout);
+        let removed = self.layout.change_board(board);
+        if removed > 0 {
+            self.serial.push(format!(
+                "Removed {removed} wires: {} has no such pins",
+                board.name()
+            ));
+        }
+        self.serial
+            .push(format!("Select firmware built for the {}", board.chip()));
+        self.pending_pin = None;
+        self.wire_menu = None;
+        self.rewire(cx);
+        cx.notify();
+    }
     fn remove_selected(&mut self, cx: &mut Context<Self>) {
         if self.selected == "board" {
             return;
@@ -476,7 +495,13 @@ impl Studio {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select merged ESP32-C6 flash image (.bin)".into()),
+            prompt: Some(
+                format!(
+                    "Select merged {} flash image (.bin)",
+                    self.layout.board().chip()
+                )
+                .into(),
+            ),
         });
         cx.spawn(async move |view, cx| {
             let result = picker.await;
@@ -535,7 +560,7 @@ impl Studio {
             Ok(()) => {
                 self.paused = paused;
                 if !paused {
-                    self.status = RUNNING.into();
+                    self.status = format!("Running · {}", self.layout.board().chip());
                 }
             }
             // The speed is kept for the next start.

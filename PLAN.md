@@ -127,6 +127,8 @@ The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The 
 
 Parts that need only their signal pins (servo, encoder, DHT22, LED strip, infrared receiver) share one path: `PartKind::signals` lists the pins, `Wiring::modules` carries them, and `parts.rs` picks the module. `Simulator::operate` passes on what the user does (`Action`), and `controls.rs` asks for the state of those that show something (`Shown`) 30 times a second. `cargo run --bin parts_probe` checks all five with `examples/c6-parts-demo`.
 
+`Board` in `src/domain/board.rs` holds what differs between boards: chip, header pins, labels, and ADC pins. `Layout::change_board` moves the wires to the pins that take the place of the old ones. `cargo run --bin chips_probe` runs `examples/chips-demo` on the three other chips at once.
+
 `Simulator::rewire` makes a running circuit follow an edit: `Parts::replace` compares the parts with those that run and plugs only the changed ones, and answers false if anything else changed, so that the UI stops the simulation. `clock.rs` pauses, steps, and slows the chip by holding its clock (`TimeClaim`) on a connection of its own, which exists only while the speed is not normal. `cargo run --bin control_probe` checks both.
 
 Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
@@ -174,13 +176,14 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 ## Remaining steps
 
-In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
+The rest is what is below and the smaller gaps. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
 1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 plugged in. Compare LCD colors and orientation first.
-2. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
+- On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only. LCDs, PWM, and the other parts are untested there, no firmware reads the ADC.
+- The P4 and S31 boards are drawn without artwork and without their 5 V pins.
 - Turning a knob pauses when the pointer leaves the window.
 - Wires cannot be bent by hand.
 - LEDs, buttons, OLEDs, LCDs, and parts wired to one another (a knob on an ADS1115, anything behind an I2C switch) still need a new start when they change. The first four share the co-simulation connection, which esp-emu would let register again.
@@ -236,11 +239,11 @@ Acceptance: new parts are registered through a consistent catalog/model interfac
 
 Retain ESP32-C6 as the regression baseline. Track each requested chip independently; backend-advertised chip support does not establish app-level readiness.
 
-| Target | Initial status | Required proof |
+| Target | Status | Proof |
 | --- | --- | --- |
-| ESP32-S3 | Planned; unverified in this app | Firmware build/packaging, boot, UART, GPIO co-simulation, and one bus peripheral |
-| ESP32-S31 | Planned; unverified in this app | Confirm available emulator/toolchain/ROM combination, then the same firmware and peripheral probes |
-| ESP32-P4 | Planned; unverified in this app | Firmware build/packaging, boot, UART, GPIO co-simulation, and one bus peripheral |
+| ESP32-S3 | Done in the emulator; not on hardware | `chips_probe`: boot, UART, LED, button, SHT31, reset, save and reopen |
+| ESP32-S31 | Done in the emulator; not on hardware | `chips_probe`: boot, UART, LED, button, SHT31, reset, save and reopen |
+| ESP32-P4 | Done in the emulator; not on hardware | `chips_probe`: boot, UART, LED, button, SHT31, reset, save and reopen |
 
 - Introduce chip and board definitions containing chip identity, physical pin mappings, capabilities, firmware expectations, and artwork. Keep board header labels distinct from SoC GPIO numbers.
 - Persist board/chip selection in projects with migration defaults for existing C6 projects. Pass the selected chip to the backend instead of hardcoding it.
