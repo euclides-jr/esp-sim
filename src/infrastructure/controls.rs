@@ -24,6 +24,8 @@ pub(super) enum Command {
     Set(String, &'static str, f32),
     /// An interaction, by its name in the part.
     Input(String, &'static str),
+    /// Puts parts in and takes them out, by these commands. These are watched from then on.
+    Replug(Vec<String>, Vec<Watched>),
 }
 /// A part whose state is shown.
 pub(super) struct Watched {
@@ -36,6 +38,9 @@ pub(super) struct Controls {
     /// The name esp-emu knows each component by.
     pub(super) names: HashMap<String, String>,
     pub(super) commands: mpsc::Sender<Command>,
+    /// The parts as they are placed, and the wires between them.
+    pub(super) parts: serde_json::Map<String, serde_json::Value>,
+    pub(super) wires: Vec<serde_json::Value>,
 }
 impl Controls {
     pub(super) fn turn(&self, id: &str, percent: u8) {
@@ -44,6 +49,12 @@ impl Controls {
     pub(super) fn sense(&self, id: &str, reading: Reading) {
         self.set(id, "temperature", reading.temperature);
         self.set(id, "humidity", reading.humidity);
+    }
+    /// Sets parts by the names esp-emu knows them by.
+    pub(super) fn set_all(&self, settings: Vec<(String, &'static str, f32)>) {
+        for (name, setting, value) in settings {
+            let _ = self.commands.send(Command::Set(name, setting, value));
+        }
     }
     fn set(&self, id: &str, setting: &'static str, value: f32) {
         if let Some(name) = self.names.get(id) {
@@ -72,7 +83,7 @@ impl Controls {
 pub(super) fn serve(
     address: SocketAddr,
     commands: mpsc::Receiver<Command>,
-    watched: Vec<Watched>,
+    mut watched: Vec<Watched>,
     events: &async_channel::Sender<SimulationEvent>,
 ) -> io::Result<()> {
     let mut channel = Channel::connect(address)?;
@@ -86,7 +97,13 @@ pub(super) fn serve(
         };
         match commands.recv_timeout(wait) {
             Ok(first) => {
-                for line in lines(std::iter::once(first).chain(commands.try_iter())) {
+                let batch = std::iter::once(first).chain(commands.try_iter());
+                let (lines, replugged) = lines(batch);
+                if let Some(parts) = replugged {
+                    shown = vec![None; parts.len()];
+                    watched = parts;
+                }
+                for line in lines {
                     let Some(reply) = channel.ask(&line)? else {
                         return Ok(());
                     };
@@ -120,24 +137,38 @@ pub(super) fn serve(
         }
     }
 }
-/// The commands as text. Only the latest value of each setting matters, but every
-/// interaction does, in order.
-fn lines(commands: impl Iterator<Item = Command>) -> Vec<String> {
+/// The commands as text, and the parts to watch if that changes. Only the latest value of
+/// each setting matters, but every interaction does, in order.
+fn lines(commands: impl Iterator<Item = Command>) -> (Vec<String>, Option<Vec<Watched>>) {
+    fn settle(latest: &mut HashMap<(String, &str), f32>, lines: &mut Vec<String>) {
+        lines.extend(
+            latest
+                .drain()
+                .map(|((name, setting), value)| format!("part {name} input set:{setting}={value}")),
+        );
+    }
     let mut latest = HashMap::new();
-    let mut inputs = vec![];
+    let mut lines = vec![];
+    let mut watched = None;
     for command in commands {
         match command {
             Command::Set(name, setting, value) => {
                 latest.insert((name, setting), value);
             }
-            Command::Input(name, input) => inputs.push(format!("part {name} input {input}")),
+            Command::Input(name, input) => {
+                settle(&mut latest, &mut lines);
+                lines.push(format!("part {name} input {input}"));
+            }
+            Command::Replug(changes, parts) => {
+                // What was set may be for a part that goes, and still exists now.
+                settle(&mut latest, &mut lines);
+                lines.extend(changes);
+                watched = Some(parts);
+            }
         }
     }
-    latest
-        .into_iter()
-        .map(|((name, setting), value)| format!("part {name} input set:{setting}={value}"))
-        .chain(inputs)
-        .collect()
+    settle(&mut latest, &mut lines);
+    (lines, watched)
 }
 /// Reads a reply such as `ok angle=90.0 driven=true pulse_us=1500`.
 fn parse_state(kind: PartKind, reply: &str) -> Option<Shown> {
@@ -215,13 +246,19 @@ mod tests {
     fn settings_are_merged_and_interactions_are_not() {
         let set = |value| Command::Set("knob0".into(), "position", value);
         let click = || Command::Input("module0".into(), "cw");
+        let replug = || Command::Replug(vec!["part knob0 remove".into()], vec![]);
+        let commands = [set(1.), set(2.5), click(), click(), replug(), set(3.)];
+        let (lines, watched) = lines(commands.into_iter());
         assert_eq!(
-            lines([set(1.), click(), set(2.5), click()].into_iter()),
+            lines,
             [
                 "part knob0 input set:position=2.5",
                 "part module0 input cw",
-                "part module0 input cw"
+                "part module0 input cw",
+                "part knob0 remove",
+                "part knob0 input set:position=3",
             ]
         );
+        assert!(watched.is_some());
     }
 }

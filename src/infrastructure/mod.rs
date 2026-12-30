@@ -1,3 +1,4 @@
+mod clock;
 mod controls;
 pub mod emulator;
 pub mod layout_store;

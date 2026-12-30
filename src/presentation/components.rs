@@ -255,7 +255,7 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                             cx.listener(move |v, _, _, cx| v.latch_button(&latched, cx)),
                         ),
                 )
-                .child(note(format!("{clicks} clicks"), 112., z))
+                .child(note(format!("Clicks: {clicks}"), 112., z))
         }
         PartKind::Strip => {
             let pixels = match studio.shown.get(&part.id) {

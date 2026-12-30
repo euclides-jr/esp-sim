@@ -18,6 +18,8 @@ fn main() {
             gpui::KeyBinding::new("f5", Run, Some("Studio")),
             gpui::KeyBinding::new("f6", Stop, Some("Studio")),
             gpui::KeyBinding::new("f7", Reset, Some("Studio")),
+            gpui::KeyBinding::new("f8", Pause, Some("Studio")),
+            gpui::KeyBinding::new("f9", Step, Some("Studio")),
         ]);
         let b = Bounds::centered(None, size(px(1280.), px(900.)), cx);
         cx.open_window(

@@ -127,6 +127,8 @@ The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The 
 
 Parts that need only their signal pins (servo, encoder, DHT22, LED strip, infrared receiver) share one path: `PartKind::signals` lists the pins, `Wiring::modules` carries them, and `parts.rs` picks the module. `Simulator::operate` passes on what the user does (`Action`), and `controls.rs` asks for the state of those that show something (`Shown`) 30 times a second. `cargo run --bin parts_probe` checks all five with `examples/c6-parts-demo`.
 
+`Simulator::rewire` makes a running circuit follow an edit: `Parts::replace` compares the parts with those that run and plugs only the changed ones, and answers false if anything else changed, so that the UI stops the simulation. `clock.rs` pauses, steps, and slows the chip by holding its clock (`TimeClaim`) on a connection of its own, which exists only while the speed is not normal. `cargo run --bin control_probe` checks both.
+
 Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
 
 The next parts to add this way are listed under [Remaining steps](#remaining-steps).
@@ -175,13 +177,13 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
 1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 plugged in. Compare LCD colors and orientation first.
-2. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-3. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+2. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
 - Turning a knob pauses when the pointer leaves the window.
 - Wires cannot be bent by hand.
+- LEDs, buttons, OLEDs, LCDs, and parts wired to one another (a knob on an ADS1115, anything behind an I2C switch) still need a new start when they change. The first four share the co-simulation connection, which esp-emu would let register again.
 - The title bar has no minimize or close button, and only GNOME has been tested.
 - LCD touch (GT911), readback, and hardware scrolling are not simulated.
 - The SHT31 has no ADDR pin, so it is always at 0x44. OLEDs and further switches do not work behind an I2C switch.

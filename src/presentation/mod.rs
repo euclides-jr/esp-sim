@@ -1,5 +1,5 @@
 use crate::{
-    application::{LayoutStore, Project, Settings, SimulationEvent, Simulator},
+    application::{LayoutStore, Pace, Project, Settings, SimulationEvent, Simulator},
     domain::{
         Layout, PartKind,
         module::{Action, Shown},
@@ -17,12 +17,18 @@ mod wire_router;
 mod wires;
 gpui::actions!(
     studio,
-    [Run, Stop, Reset, SaveLayout, OpenLayout, Undo, Redo]
+    [
+        Run, Stop, Reset, Pause, Step, SaveLayout, OpenLayout, Undo, Redo
+    ]
 );
 struct ComponentDrag {
     pointer: gpui::Point<gpui::Pixels>,
     recorded: bool,
 }
+const RUNNING: &str = "Running · ESP32-C6";
+/// What the speed button goes through.
+const SLOWDOWNS: [u32; 4] = [1, 2, 10, 100];
+
 pub struct Studio {
     asset_root: std::path::PathBuf,
     sensors: std::collections::HashMap<String, crate::domain::reading::Reading>,
@@ -50,6 +56,9 @@ pub struct Studio {
     selected: String,
     leds: std::collections::HashMap<String, f32>,
     shown: std::collections::HashMap<String, Shown>,
+    paused: bool,
+    /// How many times slower than normal the chip runs when it is not paused.
+    slowdown: u32,
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     status: String,
@@ -105,6 +114,8 @@ impl Studio {
             selected: "board".into(),
             leds: Default::default(),
             shown: Default::default(),
+            paused: false,
+            slowdown: 1,
             displays: Default::default(),
             lcds: Default::default(),
             status: "Ready".into(),
@@ -129,9 +140,9 @@ impl Studio {
             .push(crate::domain::Connection { from, to: pin });
         match candidate.wiring() {
             Ok(_) => {
-                self.stop(cx);
                 self.history.record(&self.layout);
                 self.layout = candidate;
+                self.rewire(cx);
             }
             Err(error) => self.serial.push(format!("Connection rejected: {error}")),
         }
@@ -142,10 +153,10 @@ impl Studio {
         if index >= self.layout.connections.len() {
             return;
         }
-        self.stop(cx);
         self.pending_pin = None;
         self.history.record(&self.layout);
         self.layout.connections.remove(index);
+        self.rewire(cx);
         cx.notify();
     }
     fn begin_drag(
@@ -200,18 +211,18 @@ impl Studio {
     }
     fn undo(&mut self, cx: &mut Context<Self>) {
         self.wire_menu = None;
-        self.stop(cx);
         self.pending_pin = None;
         self.history.undo(&mut self.layout);
+        self.rewire(cx);
         self.selected = "board".into();
         self.drag = None;
         cx.notify();
     }
     fn redo(&mut self, cx: &mut Context<Self>) {
         self.wire_menu = None;
-        self.stop(cx);
         self.pending_pin = None;
         self.history.redo(&mut self.layout);
+        self.rewire(cx);
         self.selected = "board".into();
         self.drag = None;
         cx.notify();
@@ -366,7 +377,6 @@ impl Studio {
         }
     }
     fn add_part(&mut self, kind: crate::domain::PartKind, cx: &mut Context<Self>) {
-        self.stop(cx);
         self.history.record(&self.layout);
         let prefix = match kind {
             crate::domain::PartKind::Led => "led",
@@ -414,7 +424,6 @@ impl Studio {
         if self.selected == "board" {
             return;
         }
-        self.stop(cx);
         self.history.record(&self.layout);
         self.layout.components.retain(|p| p.id != self.selected);
         self.layout
@@ -424,6 +433,7 @@ impl Studio {
         self.pending_pin = None;
         self.wire_menu = None;
         self.drag = None;
+        self.rewire(cx);
         cx.notify();
     }
     fn save_layout(&mut self, cx: &mut Context<Self>) {
@@ -452,6 +462,7 @@ impl Studio {
                 self.history.record(&self.layout);
                 self.layout = project.layout;
                 self.apply_settings(&project.settings);
+                self.rewire(cx);
                 self.selected = "board".into();
                 self.drag = None;
                 self.serial.push("Opened circuit.json");
@@ -491,6 +502,55 @@ impl Studio {
             });
         })
         .detach();
+    }
+    /// Makes the running circuit follow the drawn one, or stops it if that needs a new start.
+    fn rewire(&mut self, cx: &mut Context<Self>) {
+        if !self.simulator.is_running() {
+            return;
+        }
+        let wiring = self.layout.wiring();
+        if wiring.is_ok_and(|wiring| self.simulator.rewire(wiring)) {
+            // Parts that stay tell again what they show.
+            self.shown.clear();
+        } else {
+            self.stop(cx);
+            self.serial
+                .push("Stopped, because this change needs a new start");
+        }
+    }
+    fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+        self.set_pace(!self.paused, self.slowdown, cx);
+    }
+    fn change_speed(&mut self, cx: &mut Context<Self>) {
+        let slower = SLOWDOWNS.iter().find(|times| **times > self.slowdown);
+        self.set_pace(self.paused, *slower.unwrap_or(&SLOWDOWNS[0]), cx);
+    }
+    fn set_pace(&mut self, paused: bool, slowdown: u32, cx: &mut Context<Self>) {
+        let pace = match (paused, slowdown) {
+            (true, _) => Pace::Paused,
+            (false, 1) => Pace::Normal,
+            (false, times) => Pace::Slowed(times),
+        };
+        match self.simulator.set_pace(pace) {
+            Ok(()) => {
+                self.paused = paused;
+                if !paused {
+                    self.status = RUNNING.into();
+                }
+            }
+            // The speed is kept for the next start.
+            Err(_) if !paused => {}
+            Err(error) => self.serial.push(error.to_string()),
+        }
+        self.slowdown = slowdown;
+        cx.notify();
+    }
+    fn step(&mut self, cx: &mut Context<Self>) {
+        if self.paused {
+            self.simulator.step();
+        } else {
+            self.set_pace(true, self.slowdown, cx);
+        }
     }
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.simulator.is_running() {
@@ -545,7 +605,12 @@ impl Studio {
     }
     fn show_event(&mut self, event: SimulationEvent, cx: &mut Context<Self>) {
         if event.started {
-            self.status = "Running · ESP32-C6".into();
+            self.set_pace(false, self.slowdown, cx);
+        }
+        if let Some(at) = event.paused
+            && self.paused
+        {
+            self.status = format!("Paused at {:.3} s", at.as_secs_f64());
         }
         if let Some((id, frame)) = event.display {
             self.show_frame(id, frame, cx);
@@ -588,6 +653,7 @@ impl Studio {
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.simulator.stop();
+        self.paused = false;
         self.pressed.clear();
         self.held_button = None;
         self.leds.clear();

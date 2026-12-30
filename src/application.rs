@@ -2,7 +2,17 @@ use crate::domain::{
     Layout,
     module::{Action, Shown},
 };
-use std::{collections::HashMap, io};
+use std::{collections::HashMap, io, time::Duration};
+
+/// How fast emulated time goes by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Pace {
+    #[default]
+    Normal,
+    /// This many times slower than normal.
+    Slowed(u32),
+    Paused,
+}
 #[derive(Default)]
 pub struct SimulationEvent {
     /// The circuit is connected to the running chip.
@@ -15,6 +25,8 @@ pub struct SimulationEvent {
     pub display: Option<(String, Vec<u8>)>,
     /// What a part shows of its state.
     pub shown: Option<(String, Shown)>,
+    /// The chip stands still at this time since its last reset.
+    pub paused: Option<Duration>,
 }
 impl SimulationEvent {
     pub fn started() -> Self {
@@ -26,6 +38,12 @@ impl SimulationEvent {
     pub fn ended(reason: String) -> Self {
         Self {
             ended: Some(reason),
+            ..Default::default()
+        }
+    }
+    pub fn paused(at: Duration) -> Self {
+        Self {
+            paused: Some(at),
             ..Default::default()
         }
     }
@@ -58,6 +76,11 @@ pub trait Simulator {
     /// Turns a knob to a position from 0 to 100 percent.
     fn set_knob(&mut self, id: &str, percent: u8);
     fn operate(&mut self, id: &str, action: Action) -> io::Result<()>;
+    fn set_pace(&mut self, pace: Pace) -> io::Result<()>;
+    /// Lets a paused chip run for a moment.
+    fn step(&mut self);
+    /// Changes the circuit while it runs. False if that needs a new start.
+    fn rewire(&mut self, wiring: crate::domain::Wiring) -> bool;
     /// Resets the chip but not the board, as a reset button does. False if nothing was
     /// reset because the simulation has to be started afresh instead.
     fn reset(&mut self) -> bool;

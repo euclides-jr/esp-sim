@@ -25,7 +25,10 @@ cargo run --bin esp-sim
 The app loads `circuit.json` from the working directory. Ctrl+S saves, including
 knob positions and sensor readings; Ctrl+O reopens it. F5 runs, F6 stops, and F7 resets the chip as a
 board's reset button does: flash contents, latched buttons and display pictures stay.
-If the firmware file changed since the start, F7 loads the new one instead. The Firmware
+If the firmware file changed since the start, F7 loads the new one instead. F8 pauses
+and resumes, F9 pauses and then runs 10 ms at a time, and the Speed button goes through 100, 50, 10 and
+1 % of real time. Servos, encoders, sensors, knobs, LED strips, and remotes can be added, rewired, and
+removed while the firmware runs; other changes stop the simulation. The Firmware
 button selects a merged C6 flash image. Middle-drag pans, wheel zooms, and parts
 can be dragged. Click two pin markers to wire them; right-click a wire to remove
 it. Ctrl+Z/Ctrl+Shift+Z undo/redo edits. Wires route themselves

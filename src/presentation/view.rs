@@ -91,6 +91,8 @@ impl Render for Studio {
             .on_action(cx.listener(|v, _: &Run, _, cx| v.run(cx)))
             .on_action(cx.listener(|v, _: &Stop, _, cx| v.stop(cx)))
             .on_action(cx.listener(|v, _: &Reset, _, cx| v.reset(cx)))
+            .on_action(cx.listener(|v, _: &Pause, _, cx| v.toggle_pause(cx)))
+            .on_action(cx.listener(|v, _: &Step, _, cx| v.step(cx)))
             .on_action(cx.listener(|v, _: &SaveLayout, _, cx| v.save_layout(cx)))
             .on_action(cx.listener(|v, _: &OpenLayout, _, cx| v.open_layout(cx)))
             .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
@@ -131,7 +133,29 @@ impl Render for Studio {
                             .child(btn("Firmware…", 0x343943, |v, c| v.choose_firmware(c), cx))
                             .child(btn("Run · F5", 0x225c47, |v, c| v.run(c), cx))
                             .child(btn("Stop · F6", 0x343943, |v, c| v.stop(c), cx))
-                            .child(btn("Reset · F7", 0x343943, |v, c| v.reset(c), cx)),
+                            .child(btn("Reset · F7", 0x343943, |v, c| v.reset(c), cx))
+                            .child(btn(
+                                if self.paused {
+                                    "Resume · F8"
+                                } else {
+                                    "Pause · F8"
+                                },
+                                0x343943,
+                                |v, c| v.toggle_pause(c),
+                                cx,
+                            ))
+                            .child(btn("Step · F9", 0x343943, |v, c| v.step(c), cx))
+                            .child(btn(
+                                match self.slowdown {
+                                    1 => "Speed 100%",
+                                    2 => "Speed 50%",
+                                    10 => "Speed 10%",
+                                    _ => "Speed 1%",
+                                },
+                                0x343943,
+                                |v, c| v.change_speed(c),
+                                cx,
+                            )),
                     ),
             )
             .child(

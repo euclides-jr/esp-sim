@@ -1,5 +1,6 @@
+use super::clock::ClockHold;
 use super::{controls::Controls, lcd, parts::Parts, protocol::*};
-use crate::application::{SimulationEvent, Simulator};
+use crate::application::{Pace, SimulationEvent, Simulator};
 use std::{
     io::{self, BufRead},
     net::{SocketAddr, TcpStream},
@@ -16,6 +17,8 @@ use std::{
 
 /// How far ahead of the last heartbeat to schedule an input, so that it is not late.
 const INPUT_DELAY_NS: u64 = 20_000_000;
+/// How long a reset takes while the clock is held. The last heartbeat is then at most 1 ms old.
+const HELD_RESET_NS: u64 = 2_000_000;
 
 struct Led {
     id: String,
@@ -188,6 +191,10 @@ pub struct EspEmulator {
     clock: Arc<AtomicU64>,
     knob_positions: std::collections::HashMap<String, u8>,
     controls: Option<Controls>,
+    /// What runs now.
+    wiring: crate::domain::Wiring,
+    events: Option<async_channel::WeakSender<SimulationEvent>>,
+    clock_hold: Option<ClockHold>,
     /// Where the modules of the parts that esp-emu runs are.
     part_modules: PathBuf,
     process: Option<Child>,
@@ -198,6 +205,17 @@ impl EspEmulator {
         let mut emulator = Self::default();
         emulator.part_modules = part_modules;
         emulator
+    }
+    /// Sets the parts as the user left them.
+    fn set_parts(&self) {
+        if let Some(controls) = &self.controls {
+            for (id, percent) in &self.knob_positions {
+                controls.turn(id, *percent);
+            }
+            for (id, reading) in &self.sensor_readings {
+                controls.sense(id, *reading);
+            }
+        }
     }
 }
 impl Simulator for EspEmulator {
@@ -220,9 +238,7 @@ impl Simulator for EspEmulator {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let parts = Parts::new(&self.part_modules, &wiring)?;
-        if let Some(parts) = &parts {
-            parts.add_to(&mut command);
-        }
+        let board = parts.add_to(&mut command)?;
         #[cfg(target_os = "linux")]
         die_with_parent(&mut command);
         let mut child = command.spawn()?;
@@ -236,15 +252,10 @@ impl Simulator for EspEmulator {
         self.process = Some(child);
         let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
         let logs = tx.clone();
-        self.controls = parts.map(|parts| parts.control(control, tx.clone()));
-        if let Some(controls) = &self.controls {
-            for (id, percent) in &self.knob_positions {
-                controls.turn(id, *percent);
-            }
-            for (id, reading) in &self.sensor_readings {
-                controls.sense(id, *reading);
-            }
-        }
+        self.controls = Some(parts.control(board, control, tx.clone()));
+        self.set_parts();
+        self.events = Some(tx.downgrade());
+        self.wiring = wiring.clone();
         thread::spawn(move || {
             for line in io::BufReader::new(stdout).lines() {
                 match line {
@@ -402,9 +413,11 @@ impl Simulator for EspEmulator {
             let mut msg = vec![];
             fld(
                 1,
-                self.clock
-                    .load(Ordering::Relaxed)
-                    .saturating_add(INPUT_DELAY_NS),
+                if self.clock_hold.is_some() {
+                    0
+                } else {
+                    self.clock.load(Ordering::Relaxed) + INPUT_DELAY_NS
+                },
                 &mut msg,
             );
             bytes(6, &drive, &mut msg);
@@ -419,6 +432,50 @@ impl Simulator for EspEmulator {
         }
         Ok(())
     }
+    fn set_pace(&mut self, pace: Pace) -> io::Result<()> {
+        let address = self.gpio.lock().unwrap().as_ref().map(TcpStream::peer_addr);
+        let (Some(address), Some(events)) = (address, &self.events) else {
+            return Err(io::Error::other("The simulation is not running"));
+        };
+        if pace == Pace::Normal {
+            self.clock_hold = None;
+        } else if let Some(hold) = &self.clock_hold {
+            hold.set_pace(pace);
+        } else {
+            self.clock_hold = Some(ClockHold::new(address?, pace, events.clone()));
+        }
+        Ok(())
+    }
+    fn step(&mut self) {
+        if let Some(hold) = &self.clock_hold {
+            hold.step();
+        }
+    }
+    fn rewire(&mut self, wiring: crate::domain::Wiring) -> bool {
+        // These are on the co-simulation connection, which is set up once.
+        let fixed = |wiring: &crate::domain::Wiring| crate::domain::Wiring {
+            knobs: vec![],
+            sensors: vec![],
+            adcs: vec![],
+            switches: vec![],
+            modules: vec![],
+            ..wiring.clone()
+        };
+        if wiring == self.wiring {
+            return true;
+        }
+        let (Some(controls), Ok(parts)) =
+            (&mut self.controls, Parts::new(&self.part_modules, &wiring))
+        else {
+            return false;
+        };
+        if fixed(&wiring) != fixed(&self.wiring) || !parts.replace(controls) {
+            return false;
+        }
+        self.wiring = wiring;
+        self.set_parts();
+        true
+    }
     fn reset(&mut self) -> bool {
         let exited = !matches!(self.process.as_mut().map(Child::try_wait), Some(Ok(None)));
         // A reset keeps what is in flash, so rebuilt firmware needs a new emulator.
@@ -429,7 +486,12 @@ impl Simulator for EspEmulator {
         if exited || rebuilt {
             return false;
         }
-        let release = self.clock.load(Ordering::Relaxed) + INPUT_DELAY_NS;
+        let held_low = if self.clock_hold.is_some() {
+            HELD_RESET_NS
+        } else {
+            INPUT_DELAY_NS
+        };
+        let release = self.clock.load(Ordering::Relaxed) + held_low;
         let mut socket = self.gpio.lock().unwrap();
         socket.as_mut().is_some_and(|s| {
             drive_en(s, 0, false)
@@ -444,6 +506,8 @@ impl Simulator for EspEmulator {
         }
         *self.gpio.lock().unwrap() = None;
         self.controls = None;
+        self.clock_hold = None;
+        self.events = None;
     }
 }
 impl Drop for EspEmulator {

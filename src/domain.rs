@@ -188,7 +188,7 @@ impl Layout {
 }
 
 /// GPIO routing for the currently supported LED and active-low push button.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct DisplayRoute {
     pub id: String,
     pub scl: u8,
@@ -196,7 +196,7 @@ pub struct DisplayRoute {
     pub address: u8,
 }
 /// A write-only SPI panel. The module has pull resistors on RST and BL, so both are optional.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct SpiDisplayRoute {
     pub id: String,
     pub sclk: u8,
@@ -297,7 +297,7 @@ pub struct ModuleRoute {
     /// The GPIO on each signal pin that is wired.
     pub pins: Vec<(&'static str, u8)>,
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Wiring {
     pub lcds: Vec<SpiDisplayRoute>,
     pub displays: Vec<DisplayRoute>,

@@ -23,7 +23,7 @@ const FIRST_PART_NET: usize = 64;
 const SUPPLY_MILLIVOLTS: f32 = 3300.;
 
 /// A board file that exists until esp-emu has read it.
-struct BoardFile(PathBuf);
+pub(super) struct BoardFile(PathBuf);
 impl BoardFile {
     fn write(board: &serde_json::Value) -> io::Result<Self> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -84,45 +84,50 @@ impl Board {
         self.join(sda, part);
         (scl, sda)
     }
-    fn into_json(self) -> serde_json::Value {
-        let wires: Vec<_> = self
-            .nets
+    /// The nets that parts share.
+    fn wires(&self) -> Vec<serde_json::Value> {
+        self.nets
             .iter()
             .filter(|(_, parts)| parts.len() > 1)
             .map(|(net, parts)| serde_json::json!({ "type": "net", "net": net, "parts": parts }))
-            .collect();
-        serde_json::json!({ "parts": self.parts, "wires": wires })
+            .collect()
     }
 }
 
 /// The parts of one circuit.
 pub(super) struct Parts {
-    file: BoardFile,
-    /// Component IDs may hold spaces, which commands cannot, so parts get their own names.
+    /// Of the board file: each part, and the wires between parts.
+    parts: serde_json::Map<String, serde_json::Value>,
+    wires: Vec<serde_json::Value>,
+    /// What esp-emu knows the parts by that are operated.
     names: HashMap<String, String>,
-    /// Set once, when the simulation starts.
-    initial: Vec<controls::Command>,
+    /// Set whenever these parts are put in.
+    initial: Vec<(String, &'static str, f32)>,
     watched: Vec<Watched>,
 }
+/// A name for a component. Its ID may hold spaces, which commands cannot.
+fn part_name(id: &str) -> String {
+    id.chars()
+        .map(|letter| match letter {
+            letter if letter.is_ascii_alphanumeric() => letter.to_string(),
+            other => format!("_{:x}_", other as u32),
+        })
+        .collect()
+}
 impl Parts {
-    /// None if the circuit has no parts for esp-emu to run.
-    pub(super) fn new(modules: &Path, wiring: &Wiring) -> io::Result<Option<Self>> {
-        if wiring.knobs.is_empty()
-            && wiring.sensors.is_empty()
-            && wiring.adcs.is_empty()
-            && wiring.switches.is_empty()
-            && wiring.modules.is_empty()
-        {
-            return Ok(None);
-        }
+    pub(super) fn new(modules: &Path, wiring: &Wiring) -> io::Result<Self> {
         // A relative module path would be taken from the board file's folder.
-        let modules = std::path::absolute(modules)?;
+        let modules = if modules.as_os_str().is_empty() {
+            PathBuf::new()
+        } else {
+            std::path::absolute(modules)?
+        };
         let mut board = Board::default();
         let mut names = HashMap::new();
         let mut initial = vec![];
         let mut wipers = HashMap::new();
-        for (index, knob) in wiring.knobs.iter().enumerate() {
-            let name = format!("knob{index}");
+        for knob in &wiring.knobs {
+            let name = part_name(&knob.id);
             let net = match knob.pin {
                 Some(pin) => pin.into(),
                 None => board.new_net(),
@@ -138,8 +143,8 @@ impl Parts {
             );
             names.insert(knob.id.clone(), name);
         }
-        for (index, sensor) in wiring.sensors.iter().enumerate() {
-            let name = format!("sensor{index}");
+        for sensor in &wiring.sensors {
+            let name = part_name(&sensor.id);
             let (scl, sda) = board.bus(&sensor.bus, &name);
             board.parts.insert(
                 name.clone(),
@@ -150,8 +155,8 @@ impl Parts {
             );
             names.insert(sensor.id.clone(), name);
         }
-        for (index, adc) in wiring.adcs.iter().enumerate() {
-            let name = format!("adc{index}");
+        for adc in &wiring.adcs {
+            let name = part_name(&adc.id);
             let (scl, sda) = board.bus(&adc.bus, &name);
             let mut pins = serde_json::json!({ "SCL": scl, "SDA": sda });
             let inputs = [("A0", "a0"), ("A1", "a1"), ("A2", "a2"), ("A3", "a3")];
@@ -159,11 +164,7 @@ impl Parts {
                 match source {
                     AnalogSource::Ground => {}
                     AnalogSource::Supply => {
-                        initial.push(controls::Command::Set(
-                            name.clone(),
-                            setting,
-                            SUPPLY_MILLIVOLTS,
-                        ));
+                        initial.push((name.clone(), setting, SUPPLY_MILLIVOLTS));
                     }
                     AnalogSource::Knob(id) => {
                         // A knob without power drives nothing, so it has no net.
@@ -184,8 +185,8 @@ impl Parts {
             );
         }
         let mut watched = vec![];
-        for (index, route) in wiring.modules.iter().enumerate() {
-            let name = format!("module{index}");
+        for route in &wiring.modules {
+            let name = part_name(&route.id);
             let (module, shows) = match route.kind {
                 PartKind::Servo => ("sg90.wasm", true),
                 PartKind::Encoder => ("ky040.wasm", true),
@@ -209,8 +210,8 @@ impl Parts {
             names.insert(route.id.clone(), name);
         }
         // Last, when it is known which channels are in use.
-        for (index, switch) in wiring.switches.iter().enumerate() {
-            let name = format!("switch{index}");
+        for switch in &wiring.switches {
+            let name = part_name(&switch.id);
             let mut pins = serde_json::json!({ "SCL": switch.scl, "SDA": switch.sda });
             for ((id, channel), (scl, sda)) in board.channels.clone() {
                 if id == switch.id {
@@ -229,32 +230,41 @@ impl Parts {
                 }),
             );
         }
-        let file = BoardFile::write(&board.into_json())?;
-        Ok(Some(Self {
-            file,
+        Ok(Self {
+            wires: board.wires(),
+            parts: board.parts,
             names,
             initial,
             watched,
-        }))
+        })
     }
-    pub(super) fn add_to(&self, command: &mut Command) {
+    /// Places the parts, and says where to operate them.
+    pub(super) fn add_to(&self, command: &mut Command) -> io::Result<BoardFile> {
+        let board = serde_json::json!({ "parts": self.parts, "wires": self.wires });
+        let file = BoardFile::write(&board)?;
         command
             .arg("--cosim-board")
-            .arg(&self.file.0)
+            .arg(&file.0)
             .args(["--control-tcp", "127.0.0.1:0"]);
+        Ok(file)
     }
     /// Takes commands as soon as esp-emu announces its control channel, which it does
     /// after reading the board file.
     pub(super) fn control(
         self,
+        file: BoardFile,
         address: mpsc::Receiver<SocketAddr>,
         events: async_channel::Sender<SimulationEvent>,
     ) -> Controls {
         let (commands, waiting) = mpsc::channel();
-        for command in self.initial {
-            let _ = commands.send(command);
-        }
-        let (file, watched) = (self.file, self.watched);
+        let controls = Controls {
+            names: self.names,
+            commands,
+            parts: self.parts,
+            wires: self.wires,
+        };
+        controls.set_all(self.initial);
+        let watched = self.watched;
         thread::spawn(move || {
             // Without an address esp-emu has exited, which its log explains.
             let address = address.recv();
@@ -267,9 +277,91 @@ impl Parts {
                 )));
             }
         });
-        Controls {
-            names: self.names,
-            commands,
+        controls
+    }
+    /// Turns the running parts into these. False if that is not possible: only parts that
+    /// are not wired to one another can be put in and taken out.
+    pub(super) fn replace(self, running: &mut Controls) -> bool {
+        let changed = |name: &String| running.parts.get(name) != self.parts.get(name);
+        let joined = |wires: &[serde_json::Value], name: &str| {
+            let holds = |wire: &serde_json::Value| {
+                let parts = wire["parts"].as_array();
+                parts.is_some_and(|parts| parts.iter().any(|part| part == name))
+            };
+            wires.iter().any(holds)
+        };
+        if self.wires != running.wires
+            || (running.parts.keys().chain(self.parts.keys()))
+                .any(|name| changed(name) && joined(&self.wires, name))
+        {
+            return false;
         }
+        let gone = running.parts.keys().filter(|name| changed(name));
+        let mut lines: Vec<_> = gone.map(|name| format!("part {name} remove")).collect();
+        for (name, part) in self.parts.iter().filter(|(name, _)| changed(name)) {
+            let module = part["module"].as_str().unwrap_or_default();
+            if module.contains(char::is_whitespace) {
+                return false;
+            }
+            let mut line = format!("part {name} add {module}");
+            for (pin, gpio) in part["pins"].as_object().into_iter().flatten() {
+                line += &format!(" {pin}={gpio}");
+            }
+            if let Some(address) = part.get("addr") {
+                line += &format!(" addr={address}");
+            }
+            lines.push(line);
+        }
+        let replug = controls::Command::Replug(lines, self.watched);
+        let _ = running.commands.send(replug);
+        running.parts = self.parts;
+        running.names = self.names;
+        running.set_all(self.initial);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ModuleRoute;
+
+    fn servos(pins: &[(&str, u8)]) -> Parts {
+        let route = |(id, pin): &(&str, u8)| ModuleRoute {
+            id: (*id).into(),
+            kind: PartKind::Servo,
+            pins: vec![("SIG", *pin)],
+        };
+        let wiring = Wiring {
+            modules: pins.iter().map(route).collect(),
+            ..Default::default()
+        };
+        Parts::new(Path::new("/parts"), &wiring).unwrap()
+    }
+    #[test]
+    fn only_changed_parts_are_replaced() {
+        let (commands, waiting) = mpsc::channel();
+        let before = servos(&[("kept", 1), ("moved", 2), ("gone", 3)]);
+        let mut running = Controls {
+            names: before.names,
+            commands,
+            parts: before.parts,
+            wires: before.wires,
+        };
+        let after = servos(&[("kept", 1), ("moved", 4), ("a new one", 5)]);
+        assert!(after.replace(&mut running));
+        let Ok(controls::Command::Replug(lines, watched)) = waiting.try_recv() else {
+            panic!("nothing was replaced");
+        };
+        assert_eq!(
+            lines,
+            [
+                "part moved remove",
+                "part gone remove",
+                "part moved add /parts/sg90.wasm SIG=4",
+                "part a_20_new_20_one add /parts/sg90.wasm SIG=5",
+            ]
+        );
+        assert_eq!(watched.len(), 3);
     }
 }

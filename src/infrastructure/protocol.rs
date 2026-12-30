@@ -63,6 +63,10 @@ impl Claim {
         fld(3, lcd.mosi.into(), &mut spi);
         Self::new(3, &spi)
     }
+    /// The chip runs only as far as the connection lets it.
+    pub(super) fn time() -> Self {
+        Self::new(23, &[])
+    }
     /// The chip's reset pin.
     pub(super) fn en() -> Self {
         Self::new(19, &[])
