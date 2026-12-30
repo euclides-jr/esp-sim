@@ -221,6 +221,36 @@ espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/r
 Then open its `circuit.json` in ESP Studio and press F5. The end-to-end check is
 `cargo run --bin parts_probe`.
 
+## Sound: MAX98357A and ES8311
+
+"Add amplifier" places a MAX98357A. Wire VCC→3V3, GND→GND, and BCLK, LRC, and DIN to the
+GPIOs firmware uses for I2S. It shows the pitch and level of what its speaker plays. SD is
+optional: a GPIO that is low shuts it down, high plays the left channel, and open plays the
+mix of both. GAIN is not simulated, and neither is SD wired straight to 3V3 or GND, which
+counts as open.
+
+"Add audio codec" places an ES8311, a speaker and a microphone in one. Wire SCL and SDA,
+SCLK, LRCK, and DSDIN (what it plays), ASDOUT (what it hears), or both. MCLK is optional
+here; whether hardware needs it depends on how firmware sets the codec up. CE sets the
+address: open or GND is 0x18, VCC 0x19. PA is the enable pin of the amplifier behind the
+codec, on if open. Its three buttons choose what the microphone hears: silence or a tone.
+
+Both show the sound; the computer does not play it. Only one part can use each I2S data
+pin, so two amplifiers cannot form a stereo pair.
+
+`examples/s3-audio-demo` plays a chord on the amplifier, and plays back on the codec what
+its microphone hears. Building it needs Espressif's Rust toolchain (`espup install`):
+
+```sh
+cd examples/s3-audio-demo
+. ~/export-esp.sh
+cargo build --release --locked
+espflash save-image --chip esp32s3 --merge target/xtensa-esp32s3-none-elf/release/s3-audio-demo target/s3-audio-demo.bin
+../../target/debug/esp-sim   # after `cargo build --bin esp-sim` in the repository root
+```
+
+`cargo run --bin audio_probe` checks it end to end.
+
 ## Other boards and chips
 
 Select the board on the canvas to put another one in its place:

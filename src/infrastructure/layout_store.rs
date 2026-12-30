@@ -89,6 +89,8 @@ fn kind_name(kind: PartKind) -> &'static str {
         PartKind::Dht22 => "dht22",
         PartKind::Strip => "ws2812",
         PartKind::IrReceiver => "vs1838b",
+        PartKind::Max98357a => "max98357a",
+        PartKind::Es8311 => "es8311",
     }
 }
 fn parse_kind(name: &str) -> io::Result<PartKind> {
@@ -108,6 +110,8 @@ fn parse_kind(name: &str) -> io::Result<PartKind> {
         "tca9548a" => Ok(PartKind::Tca9548a),
         "sg90" => Ok(PartKind::Servo),
         "ky040" => Ok(PartKind::Encoder),
+        "max98357a" => Ok(PartKind::Max98357a),
+        "es8311" => Ok(PartKind::Es8311),
         "dht22" => Ok(PartKind::Dht22),
         "ws2812" => Ok(PartKind::Strip),
         "vs1838b" => Ok(PartKind::IrReceiver),

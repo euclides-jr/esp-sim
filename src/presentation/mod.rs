@@ -498,6 +498,8 @@ impl Studio {
             PartKind::Dht22 => "dht",
             PartKind::Strip => "strip",
             PartKind::IrReceiver => "remote",
+            PartKind::Max98357a => "amplifier",
+            PartKind::Es8311 => "codec",
             _ => "button",
         };
         let mut number = 1;

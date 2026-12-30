@@ -2,7 +2,7 @@ use super::{Studio, part_shape, wire_router::Rect};
 use crate::domain::{
     Component, PartKind, Rotation,
     board::Board,
-    module::{Action, REMOTE_KEYS, Shown},
+    module::{Action, REMOTE_KEYS, Shown, Sound},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
@@ -304,6 +304,55 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                         .h(px(44. * z)),
                 )
         }
+        PartKind::Max98357a => {
+            let (sound, hertz) = match studio.shown.get(&part.id) {
+                Some(Shown::Amplifier { sound, hertz }) => (Some(*sound), *hertz),
+                _ => (None, 0),
+            };
+            let mut text = describe_sound(sound);
+            if matches!(sound, Some(Sound::Playing(_))) && hertz > 0 {
+                text = format!("{hertz} Hz · {text}");
+            }
+            body(studio, part, 0x1f3550, cx)
+                .child(caption("MAX98357A", 6., z))
+                .child(meter(sound, (30., 36.), (200., 12.), z))
+                .child(note(text, 56., z))
+        }
+        PartKind::Es8311 => {
+            let (sound, tone) = match studio.shown.get(&part.id) {
+                Some(Shown::Codec { sound, tone }) => (Some(*sound), *tone),
+                _ => (None, 0),
+            };
+            let address = studio.layout.es8311_address(&part.id).unwrap_or(0x18);
+            body(studio, part, 0x22463d, cx)
+                .child(caption(format!("ES8311 · 0x{address:02X}"), 8., z))
+                .child(note("Speaker", 48., z))
+                .child(meter(sound, (75., 70.), (100., 12.), z))
+                .child(note(describe_sound(sound), 86., z))
+                .child(note("Microphone hears", 122., z))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(144. * z))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(4. * z))
+                        // Choosing a tone must not drag the part.
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(MICROPHONE_TONES.map(|(text, hertz)| {
+                            let id = part.id.clone();
+                            key(text, u32::from(hertz) == tone, z)
+                                .w(px(76. * z))
+                                .h(px(22. * z))
+                                .id(SharedString::from(format!("{id}-tone-{hertz}")))
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.operate(&id, Action::Tone(hertz), cx)
+                                }))
+                        })),
+                )
+        }
         PartKind::IrReceiver => body(studio, part, 0x2b2530, cx)
             .child(caption("Remote + VS1838B", 6., z))
             .child(
@@ -504,6 +553,29 @@ fn horn(degrees: f32) -> Div {
         .rounded_full()
         .bg(rgb(0x2f5f9e))
         .child(arm.size_full())
+}
+/// What a codec's microphone can be made to hear.
+const MICROPHONE_TONES: [(&str, u16); 3] = [("Silence", 0), ("440 Hz", 440), ("1000 Hz", 1000)];
+fn describe_sound(sound: Option<Sound>) -> String {
+    match sound {
+        Some(Sound::Playing(level)) => format!("{level} dB"),
+        Some(Sound::Off) => "Off".into(),
+        Some(Sound::Silent) | None => "Silent".into(),
+    }
+}
+/// A bar as long as a sound is loud, from -60 dB to full scale.
+fn meter(sound: Option<Sound>, at: (f32, f32), size: (f32, f32), z: f32) -> Div {
+    let loudness = match sound {
+        Some(Sound::Playing(level)) => (1. + level as f32 / 60.).clamp(0., 1.),
+        _ => 0.,
+    };
+    chip(at, size, z).child(
+        div()
+            .h_full()
+            .w(gpui::relative(loudness))
+            .rounded(px(3. * z))
+            .bg(rgb(0x5fc98a)),
+    )
 }
 /// A button with a label.
 fn key(text: &'static str, pressed: bool, z: f32) -> Div {

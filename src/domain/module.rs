@@ -17,6 +17,8 @@ pub enum Action {
     Drag(u16, u16),
     /// The finger taken off.
     Lift,
+    /// What the microphone of a codec hears, in hertz, or silence.
+    Tone(u16),
 }
 /// What a part shows of its state.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +29,19 @@ pub enum Shown {
     Clicks(i32),
     /// The color of every pixel of an LED strip, red first.
     Pixels(Vec<[u8; 3]>),
+    /// What an amplifier plays, and its pitch in hertz.
+    Amplifier { sound: Sound, hertz: u32 },
+    /// What a codec plays, and the tone its microphone hears, or 0.
+    Codec { sound: Sound, tone: u32 },
+}
+/// What comes out of a speaker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sound {
+    /// Shut down or muted by the firmware.
+    Off,
+    Silent,
+    /// The loudest of the last tenth of a second, in decibels below full scale.
+    Playing(i32),
 }
 /// Rows of the remote as they are laid out: a key's name and its label.
 pub const REMOTE_KEYS: [[Option<(&str, &str)>; 3]; 7] = [

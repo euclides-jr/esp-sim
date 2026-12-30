@@ -200,6 +200,35 @@ impl Parts {
             names.insert(touch.id.clone(), name);
         }
         let mut watched = vec![];
+        for codec in &wiring.codecs {
+            let name = part_name(&codec.id);
+            let (scl, sda) = board.bus(&codec.bus, &name);
+            let mut pins = serde_json::json!({ "SCL": scl, "SDA": sda });
+            let sound = [
+                ("DSDIN", codec.dsdin),
+                ("ASDOUT", codec.asdout),
+                ("PA", codec.pa),
+            ];
+            for (pin, gpio) in sound {
+                if let Some(gpio) = gpio {
+                    pins[pin] = gpio.into();
+                }
+            }
+            board.parts.insert(
+                name.clone(),
+                serde_json::json!({
+                    "module": modules.join("es8311.wasm"),
+                    "pins": pins,
+                    "addr": codec.address,
+                }),
+            );
+            watched.push(Watched {
+                id: codec.id.clone(),
+                name: name.clone(),
+                kind: PartKind::Es8311,
+            });
+            names.insert(codec.id.clone(), name);
+        }
         for route in &wiring.modules {
             let name = part_name(&route.id);
             let (module, shows) = match route.kind {
@@ -208,9 +237,14 @@ impl Parts {
                 PartKind::Strip => ("ws2812.wasm", true),
                 PartKind::Dht22 => ("dht22.wasm", false),
                 PartKind::IrReceiver => ("vs1838b.wasm", false),
+                PartKind::Max98357a => ("max98357a.wasm", true),
                 kind => return Err(io::Error::other(format!("No module for {kind:?}"))),
             };
-            let pins: BTreeMap<_, _> = route.pins.iter().copied().collect();
+            // The amplifier takes its clocks for granted, and calls SD by its full name.
+            let pins: BTreeMap<_, _> = (route.pins.iter().copied())
+                .filter(|(pin, _)| !["BCLK", "LRC"].contains(pin))
+                .map(|(pin, gpio)| (if pin == "SD" { "SD_MODE" } else { pin }, gpio))
+                .collect();
             board.parts.insert(
                 name.clone(),
                 serde_json::json!({ "module": modules.join(module), "pins": pins }),
@@ -352,6 +386,21 @@ mod tests {
             ..Default::default()
         };
         Parts::new(Path::new("/parts"), &wiring).unwrap()
+    }
+    #[test]
+    fn an_amplifier_gets_only_the_pins_it_knows() {
+        let pins = [("BCLK", 1), ("LRC", 2), ("DIN", 3), ("SD", 4)];
+        let wiring = Wiring {
+            modules: vec![ModuleRoute {
+                id: "amp".into(),
+                kind: PartKind::Max98357a,
+                pins: pins.into(),
+            }],
+            ..Default::default()
+        };
+        let parts = Parts::new(Path::new("/parts"), &wiring).unwrap();
+        let expected = serde_json::json!({ "DIN": 3, "SD_MODE": 4 });
+        assert_eq!(parts.parts["amp"]["pins"], expected);
     }
     #[test]
     fn only_changed_parts_are_replaced() {

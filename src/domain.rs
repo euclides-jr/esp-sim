@@ -30,6 +30,8 @@ pub enum PartKind {
     Dht22,
     Strip,
     IrReceiver,
+    Max98357a,
+    Es8311,
 }
 impl PartKind {
     /// The signal pins of a part that needs nothing but power and these, and whether it
@@ -41,6 +43,12 @@ impl PartKind {
             Self::Dht22 => &[("DATA", false)],
             Self::Strip => &[("DIN", false)],
             Self::IrReceiver => &[("OUT", false)],
+            Self::Max98357a => &[
+                ("BCLK", false),
+                ("LRC", false),
+                ("DIN", false),
+                ("SD", true),
+            ],
             _ => &[],
         }
     }
@@ -62,6 +70,10 @@ impl PartKind {
             Self::Dht22 => &["VCC", "DATA", "GND"],
             Self::Strip => &["DIN", "VCC", "GND"],
             Self::IrReceiver => &["OUT", "GND", "VCC"],
+            Self::Max98357a => &["LRC", "BCLK", "DIN", "SD", "GND", "VCC"],
+            Self::Es8311 => &[
+                "VCC", "GND", "SCL", "SDA", "CE", "MCLK", "SCLK", "LRCK", "DSDIN", "ASDOUT", "PA",
+            ],
             Self::Tca9548a => &[
                 "VCC", "GND", "SCL", "SDA", "A0", "A1", "A2", "SD0", "SC0", "SD1", "SC1", "SD2",
                 "SC2", "SD3", "SC3", "SD4", "SC4", "SD5", "SC5", "SD6", "SC6", "SD7", "SC7",
@@ -376,6 +388,19 @@ pub struct AdcRoute {
     pub address: u8,
     pub inputs: [AnalogSource; 4],
 }
+/// An audio codec: set up over I2C, with its sound on I2S.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodecRoute {
+    pub id: String,
+    pub bus: I2cBus,
+    pub address: u8,
+    /// Where the chip sends what the codec plays.
+    pub dsdin: Option<u8>,
+    /// Where the codec sends what its microphone hears.
+    pub asdout: Option<u8>,
+    /// Turns the amplifier behind the codec on. It always is if this is not wired.
+    pub pa: Option<u8>,
+}
 /// A part that is wired by its signal pins alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModuleRoute {
@@ -396,7 +421,29 @@ pub struct Wiring {
     pub knobs: Vec<KnobRoute>,
     pub adcs: Vec<AdcRoute>,
     pub switches: Vec<SwitchRoute>,
+    pub codecs: Vec<CodecRoute>,
     pub modules: Vec<ModuleRoute>,
+}
+impl Wiring {
+    /// esp-emu lets one part listen to a data pin, so two amplifiers cannot be a stereo pair.
+    fn check_sound(&self) -> Result<(), String> {
+        let amplifiers = self
+            .modules
+            .iter()
+            .filter(|module| module.kind == PartKind::Max98357a)
+            .flat_map(|module| &module.pins)
+            .filter_map(|(name, pin)| (*name == "DIN").then_some(*pin));
+        let codecs = self.codecs.iter();
+        let playing = amplifiers.chain(codecs.clone().filter_map(|codec| codec.dsdin));
+        let recording = codecs.filter_map(|codec| codec.asdout);
+        let mut used = HashSet::new();
+        match playing.chain(recording).find(|pin| !used.insert(*pin)) {
+            Some(pin) => Err(format!(
+                "Only one amplifier or codec can use the I2S data on GPIO{pin}"
+            )),
+            None => Ok(()),
+        }
+    }
 }
 /// The clock and data pins of a part that is on one I2C bus.
 const I2C_PINS: (&str, &str) = ("SCL", "SDA");
@@ -635,6 +682,19 @@ impl Layout {
                         });
                     }
                 }
+                PartKind::Es8311 if powered(&part.id) => {
+                    if let Some(route) = self.codec(&part.id)? {
+                        if (wiring.codecs.iter())
+                            .any(|other| (&other.bus, other.address) == (&route.bus, route.address))
+                        {
+                            return Err(format!(
+                                "Two ES8311s share address 0x{:02X}; wire one's CE to VCC",
+                                route.address
+                            ));
+                        }
+                        wiring.codecs.push(route);
+                    }
+                }
                 PartKind::WaveshareLcd35F if powered(&part.id) => {
                     let pin = |name| gpio(&part.id, name);
                     if let (Some(sclk), Some(mosi), Some(cs), Some(dc)) =
@@ -684,6 +744,8 @@ impl Layout {
         wiring.sensors.retain(|sensor| reachable(&sensor.bus));
         wiring.adcs.retain(|adc| reachable(&adc.bus));
         wiring.touches.retain(|touch| reachable(&touch.bus));
+        wiring.codecs.retain(|codec| reachable(&codec.bus));
+        wiring.check_sound()?;
         Ok(wiring)
     }
     fn gpio(&self, id: &str, pin: &str) -> Option<u8> {
@@ -691,6 +753,30 @@ impl Layout {
             .into_iter()
             .filter(|(part, _)| part == "board")
             .find_map(|(_, pin)| pin.strip_prefix("GPIO")?.parse().ok())
+    }
+    /// An ES8311, once its bus, its clocks, and one direction of its sound are wired. It can
+    /// do without MCLK.
+    fn codec(&self, id: &str) -> Result<Option<CodecRoute>, String> {
+        let Some(bus) = self.i2c_bus(id, I2C_PINS)? else {
+            return Ok(None);
+        };
+        let pins = ["MCLK", "SCLK", "LRCK", "DSDIN", "ASDOUT", "PA"].map(|pin| self.gpio(id, pin));
+        let mut used = HashSet::new();
+        if !pins.iter().flatten().all(|pin| used.insert(pin)) {
+            return Err(format!("{id}: signals must use different GPIOs"));
+        }
+        let [_, sclk, lrck, dsdin, asdout, pa] = pins;
+        if sclk.is_none() || lrck.is_none() || (dsdin, asdout) == (None, None) {
+            return Ok(None);
+        }
+        Ok(Some(CodecRoute {
+            id: id.into(),
+            bus,
+            address: self.es8311_address(id)?,
+            dsdin,
+            asdout,
+            pa,
+        }))
     }
     /// The touch controller of an LCD, once its bus is wired.
     fn touch(&self, id: &str) -> Result<Option<TouchRoute>, String> {
@@ -788,6 +874,9 @@ impl Layout {
     }
     pub fn oled_address(&self, id: &str) -> Result<u8, String> {
         Ok(0x3c | u8::from(self.address_bit(id, "ADDR")?))
+    }
+    pub fn es8311_address(&self, id: &str) -> Result<u8, String> {
+        Ok(0x18 | u8::from(self.address_bit(id, "CE")?))
     }
     fn tca9548a_address(&self, id: &str) -> Result<u8, String> {
         let mut address = 0x70;
@@ -1193,6 +1282,38 @@ mod tests {
         assert_eq!(layout.change_board(Board::Esp32P4FunctionEv), 0);
         assert_eq!(layout.wiring().unwrap().leds, [("led".into(), 3)]);
         assert_eq!(layout.wiring().unwrap().board.chip(), "ESP32-P4");
+    }
+    #[test]
+    fn sound_needs_its_clocks_and_a_data_pin_of_its_own() {
+        let amplifier = [
+            ("amp.BCLK", "board.GPIO0"),
+            ("amp.LRC", "board.GPIO1"),
+            ("amp.DIN", "board.GPIO2"),
+        ];
+        let codec = [
+            ("codec.SCL", "board.GPIO23"),
+            ("codec.SDA", "board.GPIO22"),
+            ("codec.SCLK", "board.GPIO16"),
+            ("codec.LRCK", "board.GPIO17"),
+            ("codec.DSDIN", "board.GPIO18"),
+        ];
+        let sound = |wires: &[&[(&str, &str)]]| {
+            powered_circuit(
+                &[("amp", PartKind::Max98357a), ("codec", PartKind::Es8311)],
+                &wires.concat(),
+            )
+        };
+        let wiring = sound(&[&amplifier, &codec, &[("codec.CE", "codec.VCC")]]).unwrap();
+        assert_eq!(wiring.modules[0].pins.len(), 3, "SD is optional");
+        let codec_route = &wiring.codecs[0];
+        assert_eq!((codec_route.address, codec_route.dsdin), (0x19, Some(18)));
+        assert_eq!((codec_route.asdout, codec_route.pa), (None, None));
+
+        let unclocked = sound(&[&amplifier[1..], &codec[..3], &codec[4..]]).unwrap();
+        assert!(unclocked.modules.is_empty() && unclocked.codecs.is_empty());
+        assert!(sound(&[&codec, &[("codec.PA", "board.GPIO18")]]).is_err());
+        let same_data = [&amplifier[..2], &[("amp.DIN", "board.GPIO18")]].concat();
+        assert!(sound(&[&same_data, &codec]).is_err());
     }
     #[test]
     fn two_oleds_need_different_addresses() {

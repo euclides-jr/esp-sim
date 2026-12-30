@@ -1,0 +1,172 @@
+{
+  "version": 2,
+  "firmware": "target/s3-audio-demo.bin",
+  "components": [
+    {
+      "id": "board",
+      "kind": "xiao-esp32s3",
+      "position": [
+        430,
+        60
+      ]
+    },
+    {
+      "id": "codec",
+      "kind": "es8311",
+      "position": [
+        80,
+        70
+      ]
+    },
+    {
+      "id": "amplifier",
+      "kind": "max98357a",
+      "position": [
+        860,
+        60
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "codec",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO6"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO5"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "MCLK"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO1"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "SCLK"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO2"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "LRCK"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO3"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "DSDIN"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO4"
+      }
+    },
+    {
+      "from": {
+        "component": "codec",
+        "pin": "ASDOUT"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO44"
+      }
+    },
+    {
+      "from": {
+        "component": "amplifier",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "amplifier",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "amplifier",
+        "pin": "BCLK"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO7"
+      }
+    },
+    {
+      "from": {
+        "component": "amplifier",
+        "pin": "LRC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO8"
+      }
+    },
+    {
+      "from": {
+        "component": "amplifier",
+        "pin": "DIN"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO9"
+      }
+    }
+  ]
+}

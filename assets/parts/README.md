@@ -12,7 +12,9 @@ Unmodified files from Espressif's
 |---|---|---|---|
 | `ads1115.wasm` | 4-channel ADC on I2C | [examples/parts/ads1115](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/ads1115) | `f274f3e02020735bb4ee642b6c86697d81d622532f6cd9a161ade0fe05b9525d` |
 | `dht22.wasm` | temperature and humidity sensor on one wire | [examples/parts/dht22](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/dht22) | `d0f8dd10b99b39398595cf53dae6cc4b05da7f7231fa540db8d6ac5a21e90407` |
+| `es8311.wasm` | audio codec on I2C and I2S | [examples/parts/es8311](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/es8311) | `d1b7c93ee6b29f29facf6c27b7ed05dcabd8c8c2d52af44460a4474bfa58c3cb` |
 | `ky040.wasm` | rotary encoder | [examples/parts/ky040](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/ky040) | `3c93258b6c19b6c73e24e6e88857f256b616c85ab0703aae41d4e205764c6d6e` |
+| `max98357a.wasm` | I2S amplifier | [examples/parts/max98357a](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/max98357a) | `5a985536a13da57e6025bd9f1525b159852cea45a74fff368e6aeca825ffe031` |
 | `sg90.wasm` | servo | [examples/parts/sg90](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/sg90) | `49ad33efea748dccd22c05b7572297a510bd4b361c3e8d28ea8fcae327c648eb` |
 | `vs1838b.wasm` | infrared remote and receiver | [examples/parts/vs1838b](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/vs1838b) | `7bdcd32d195af18e596477d1dd5a41a9d3902edbf80628073e4738e61e11857c` |
 | `ws2812.wasm` | LED strip | [examples/parts/ws2812](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/ws2812) | `32a6ff963ae22012a86ceb2ca9ffaaebdfbeff5005609ae8c873afdd7b8688c6` |

@@ -4,7 +4,7 @@ use gpui::{IntoElement, Render, SharedString, Window, div, px, rgb};
 pub(super) fn label(t: impl Into<SharedString>, c: u32) -> impl IntoElement {
     div().text_sm().text_color(rgb(c)).child(t.into())
 }
-const CATALOG: [(&str, PartKind); 14] = [
+const CATALOG: [(&str, PartKind); 16] = [
     ("Add LED", PartKind::Led),
     ("Add resistor", PartKind::Resistor),
     ("Add button", PartKind::Button),
@@ -15,6 +15,8 @@ const CATALOG: [(&str, PartKind); 14] = [
     ("Add DHT22", PartKind::Dht22),
     ("Add servo", PartKind::Servo),
     ("Add LED strip", PartKind::Strip),
+    ("Add amplifier", PartKind::Max98357a),
+    ("Add audio codec", PartKind::Es8311),
     ("Add OLED", PartKind::Oled),
     ("Add 3.5 LCD (F)", PartKind::WaveshareLcd35F),
     ("Add ADS1115", PartKind::Ads1115),
@@ -36,6 +38,12 @@ fn describe(kind: PartKind) -> &'static str {
         }
         PartKind::Knob => {
             "Potentiometer · drag or scroll to turn · SIG needs an ADC pin or an ADS1115 input"
+        }
+        PartKind::Max98357a => {
+            "MAX98357A · I2S amplifier · shows what its speaker plays · SD low shuts it down"
+        }
+        PartKind::Es8311 => {
+            "ES8311 · speaker and microphone on I2S, set up over I2C · CE open or GND 0x18, VCC 0x19"
         }
         PartKind::Ads1115 => "ADC · ADDR open or GND 0x48, VCC 0x49, SDA 0x4A, SCL 0x4B",
         PartKind::Oled => "128×64 over I2C · ADDR open or GND 0x3C, VCC 0x3D",

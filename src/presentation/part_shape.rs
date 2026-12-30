@@ -29,6 +29,8 @@ fn upright_size(kind: PartKind) -> (f32, f32) {
         PartKind::Dht22 => (240., 190.),
         PartKind::Strip => (300., 120.),
         PartKind::IrReceiver => (150., 300.),
+        PartKind::Max98357a => (260., 130.),
+        PartKind::Es8311 => (250., 240.),
     }
 }
 /// Height a part gets at the top when it is on its side, because its caption, which is
@@ -134,6 +136,9 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
         // The main bus on one side and the eight channels on the other.
         PartKind::Tca9548a if index < 7. => (Side::Left, 70. + 32. * index),
         PartKind::Tca9548a => (Side::Right, 64. + 24. * (index - 7.)),
+        // Power and control on one side and sound on the other.
+        PartKind::Es8311 if index < 5. => (Side::Left, 60. + 30. * index),
+        PartKind::Es8311 => (Side::Right, 60. + 30. * (index - 5.)),
         // The panel on one side and its touch controller on the other.
         PartKind::WaveshareLcd35F if index < 8. => (Side::Left, 50. + 50. * index),
         PartKind::WaveshareLcd35F => (Side::Right, 50. + 50. * (index - 8.)),

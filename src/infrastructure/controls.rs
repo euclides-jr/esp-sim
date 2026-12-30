@@ -4,7 +4,7 @@ use crate::{
     application::SimulationEvent,
     domain::{
         PartKind,
-        module::{Action, Shown},
+        module::{Action, Shown, Sound},
         reading::Reading,
     },
 };
@@ -76,6 +76,7 @@ impl Controls {
             Action::Touch(x, y) => format!("down:{x},{y}"),
             Action::Drag(x, y) => format!("{MOVE}{x},{y}"),
             Action::Lift => "up".into(),
+            Action::Tone(hertz) => format!("set:tone-hz={hertz}"),
         };
         self.names.get(id).is_some_and(|name| {
             let command = Command::Input(name.clone(), input);
@@ -204,8 +205,27 @@ fn parse_state(kind: PartKind, reply: &str) -> Option<Shown> {
                 .collect::<Option<_>>()
                 .map(Shown::Pixels)
         }
+        PartKind::Max98357a => Some(Shown::Amplifier {
+            sound: sound(&fields, fields.get("channel") != Some(&"shutdown"))?,
+            hertz: fields.get("frequency-hz")?.parse().ok()?,
+        }),
+        PartKind::Es8311 => {
+            let on =
+                fields.get("muted") == Some(&"false") && fields.get("amplifier") == Some(&"true");
+            Some(Shown::Codec {
+                sound: sound(&fields, on)?,
+                tone: fields.get("tone-hz")?.parse().ok()?,
+            })
+        }
         _ => None,
     }
+}
+fn sound(fields: &HashMap<&str, &str>, on: bool) -> Option<Sound> {
+    Some(match *fields.get("playing")? {
+        _ if !on => Sound::Off,
+        "true" => Sound::Playing(fields.get("level-dbfs")?.parse().ok()?),
+        _ => Sound::Silent,
+    })
 }
 struct Channel {
     stream: TcpStream,
@@ -233,7 +253,7 @@ mod tests {
 
     #[test]
     fn reads_what_parts_show() {
-        let state = |kind, reply| parse_state(kind, reply);
+        let state = |kind, reply: &str| parse_state(kind, reply);
         assert_eq!(
             state(PartKind::Servo, "ok angle=90.5 driven=true pulse_us=1505"),
             Some(Shown::Angle(Some(90.5)))
@@ -251,6 +271,24 @@ mod tests {
             Some(Shown::Pixels(vec![[255, 128, 0], [0, 0, 1]]))
         );
         assert_eq!(state(PartKind::Servo, "err: no such part"), None);
+        let amplifier = |channel| {
+            let reply =
+                format!("ok channel={channel} frequency-hz=440 level-dbfs=-12 playing=true");
+            state(PartKind::Max98357a, &reply)
+        };
+        let shown = |sound| Some(Shown::Amplifier { sound, hertz: 440 });
+        assert_eq!(amplifier("mix"), shown(Sound::Playing(-12)));
+        assert_eq!(amplifier("shutdown"), shown(Sound::Off));
+        assert_eq!(
+            state(
+                PartKind::Es8311,
+                "ok amplifier=true level-dbfs=-99 muted=false play-hz=0 playing=false record-hz=0 tone-hz=1000 volume-db=-95.5"
+            ),
+            Some(Shown::Codec {
+                sound: Sound::Silent,
+                tone: 1000
+            })
+        );
     }
     #[test]
     fn settings_are_merged_and_interactions_are_not() {

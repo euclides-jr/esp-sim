@@ -461,6 +461,7 @@ impl Simulator for EspEmulator {
             sensors: vec![],
             adcs: vec![],
             switches: vec![],
+            codecs: vec![],
             modules: vec![],
             touches: vec![],
             ..wiring.clone()
