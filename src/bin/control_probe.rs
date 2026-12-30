@@ -51,10 +51,10 @@ fn main() -> Result<()> {
         })?;
         check_span("a step", time - paused, Duration::from_millis(10) * step)?;
     }
-    expect(&events, "the servo turned by steps", |event| {
-        follow(event);
-        turned.get().then_some(())
-    })?;
+    // It may have been seen during the steps already.
+    if !turned.get() {
+        expect(&events, "the servo turned by steps", angle(100.))?;
+    }
 
     // Slower, and back to normal.
     for (pace, part) in [(Pace::Slowed(10), 0.1), (Pace::Normal, 1.)] {
