@@ -34,7 +34,8 @@ impl PartKind {
             Self::Led => &["A", "C"],
             Self::Button => &["A", "B"],
             Self::Resistor => &["1", "2"],
-            Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
+            Self::Oled => &["SCL", "SDA", "VCC", "GND", "ADDR"],
+            Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
             Self::Knob => &["GND", "SIG", "VCC"],
             Self::Tca9548a => &[
                 "VCC", "GND", "SCL", "SDA", "A0", "A1", "A2", "SD0", "SC0", "SD1", "SC1", "SD2",
@@ -168,6 +169,7 @@ pub struct DisplayRoute {
     pub id: String,
     pub scl: u8,
     pub sda: u8,
+    pub address: u8,
 }
 /// A write-only SPI panel. The module has pull resistors on RST and BL, so both are optional.
 #[derive(Clone, Default)]
@@ -179,6 +181,33 @@ pub struct SpiDisplayRoute {
     pub dc: u8,
     pub rst: Option<u8>,
     pub bl: Option<u8>,
+}
+impl SpiDisplayRoute {
+    /// Two panels may share any signal except the one that selects them.
+    fn check_shared_pins(&self, other: &Self) -> Result<(), String> {
+        if self.cs == other.cs {
+            return Err("Each LCD needs its own CS pin".into());
+        }
+        let signals = |lcd: &Self| {
+            [
+                Some(lcd.sclk),
+                Some(lcd.mosi),
+                Some(lcd.cs),
+                Some(lcd.dc),
+                lcd.rst,
+                lcd.bl,
+            ]
+        };
+        let (own, others) = (signals(self), signals(other));
+        let mixed_up = own.iter().enumerate().any(|(i, pin)| {
+            let same = |(j, other): (usize, &Option<u8>)| i != j && pin.is_some() && pin == other;
+            others.iter().enumerate().any(same)
+        });
+        if mixed_up {
+            return Err("LCDs can only share a GPIO for the same signal".into());
+        }
+        Ok(())
+    }
 }
 /// A potentiometer across the supply.
 #[derive(Clone, Debug, PartialEq)]
@@ -359,15 +388,18 @@ impl Layout {
                 }
                 PartKind::Oled if powered(&part.id) => match self.i2c_bus(&part.id)? {
                     Some(I2cBus::Board { scl, sda }) => {
-                        if !wiring.displays.is_empty() {
-                            return Err(
-                                "Only one OLED at address 0x3C is currently supported".into()
-                            );
+                        let address = self.oled_address(&part.id)?;
+                        // The chip has one I2C controller, so one bus at a time.
+                        if wiring.displays.iter().any(|other| other.address == address) {
+                            return Err(format!(
+                                "Two OLEDs share address 0x{address:02X}; wire one's ADDR to VCC"
+                            ));
                         }
                         wiring.displays.push(DisplayRoute {
                             id: part.id.clone(),
                             scl,
                             sda,
+                            address,
                         });
                     }
                     Some(I2cBus::Channel { .. }) => {
@@ -459,10 +491,7 @@ impl Layout {
                         {
                             return Err("LCD signals must use different GPIOs".into());
                         }
-                        if !wiring.lcds.is_empty() {
-                            return Err("Only one SPI LCD is currently supported".into());
-                        }
-                        wiring.lcds.push(SpiDisplayRoute {
+                        let route = SpiDisplayRoute {
                             id: part.id.clone(),
                             sclk,
                             mosi,
@@ -470,7 +499,11 @@ impl Layout {
                             dc,
                             rst,
                             bl,
-                        });
+                        };
+                        for other in &wiring.lcds {
+                            route.check_shared_pins(other)?;
+                        }
+                        wiring.lcds.push(route);
                     }
                 }
                 _ => {}
@@ -544,18 +577,24 @@ impl Layout {
         }
         Ok(first)
     }
-    /// The address its A0 to A2 pins select. Breakout boards pull unwired ones to ground.
+    /// Whether an address pin is wired to VCC. Modules pull an unwired one to ground.
+    fn address_bit(&self, id: &str, pin: &str) -> Result<bool, String> {
+        let net = self.connected_pins((id, pin), true);
+        match net.iter().find(|(part, _)| part == "board") {
+            Some((_, board_pin)) if board_pin == "3V3" => Ok(true),
+            Some((_, board_pin)) if board_pin != "GND" => {
+                Err(format!("{id}: {pin} must go to GND or VCC"))
+            }
+            _ => Ok(false),
+        }
+    }
+    pub fn oled_address(&self, id: &str) -> Result<u8, String> {
+        Ok(0x3c | u8::from(self.address_bit(id, "ADDR")?))
+    }
     fn tca9548a_address(&self, id: &str) -> Result<u8, String> {
         let mut address = 0x70;
         for (bit, pin) in ["A0", "A1", "A2"].into_iter().enumerate() {
-            let net = self.connected_pins((id, pin), true);
-            match net.iter().find(|(part, _)| part == "board") {
-                Some((_, pin)) if pin == "3V3" => address |= 1 << bit,
-                Some((_, pin)) if pin != "GND" => {
-                    return Err("An I2C switch's A0 to A2 must go to GND or VCC".into());
-                }
-                _ => {}
-            }
+            address |= u8::from(self.address_bit(id, pin)?) << bit;
         }
         Ok(address)
     }
@@ -878,6 +917,50 @@ mod tests {
         assert_eq!((lcd.rst, lcd.bl), (None, Some(0)));
         layout.connections.push(wire("RST", "GPIO21"));
         assert!(layout.wiring().is_err());
+    }
+    #[test]
+    fn two_oleds_need_different_addresses() {
+        let oleds = |extra: &[(&str, &str)]| {
+            let bus = [
+                ("o1.SDA", "board.GPIO22"),
+                ("o1.SCL", "board.GPIO23"),
+                ("o2.SDA", "board.GPIO22"),
+                ("o2.SCL", "board.GPIO23"),
+            ];
+            powered_circuit(
+                &[("o1", PartKind::Oled), ("o2", PartKind::Oled)],
+                &[&bus, extra].concat(),
+            )
+        };
+        assert!(oleds(&[]).is_err());
+        assert!(oleds(&[("o2.ADDR", "board.GPIO0")]).is_err());
+        let displays = oleds(&[("o2.ADDR", "o2.VCC")]).unwrap().displays;
+        let addresses: Vec<_> = displays.iter().map(|oled| oled.address).collect();
+        assert_eq!(addresses, [0x3c, 0x3d]);
+    }
+    #[test]
+    fn two_lcds_share_everything_but_chip_select() {
+        let lcds = |second: [(&str, &str); 4]| {
+            let first = [
+                ("l1.SCLK", "board.GPIO19"),
+                ("l1.MOSI", "board.GPIO18"),
+                ("l1.CS", "board.GPIO1"),
+                ("l1.DC", "board.GPIO21"),
+            ];
+            let kind = PartKind::WaveshareLcd35F;
+            powered_circuit(&[("l1", kind), ("l2", kind)], &[first, second].concat())
+        };
+        let second = |cs, dc| {
+            lcds([
+                ("l2.SCLK", "board.GPIO19"),
+                ("l2.MOSI", "board.GPIO18"),
+                ("l2.CS", cs),
+                ("l2.DC", dc),
+            ])
+        };
+        assert_eq!(second("board.GPIO2", "board.GPIO21").unwrap().lcds.len(), 2);
+        assert!(second("board.GPIO1", "board.GPIO20").is_err());
+        assert!(second("board.GPIO2", "board.GPIO1").is_err());
     }
     #[test]
     fn wires_sharing_a_pin_are_one_net() {

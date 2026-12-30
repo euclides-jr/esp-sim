@@ -42,9 +42,14 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
                 "GND" => 0.,
                 "VCC" => 1.,
                 "SCL" => 2.,
-                _ => 3.,
+                "SDA" => 3.,
+                _ => 4.,
             };
-            (Side::Bottom, w / 2. + (slot - 1.5) * 60.)
+            let count = part.kind.pins().len() as f32;
+            (
+                Side::Bottom,
+                w / 2. + (slot - (count - 1.) / 2.) * 240. / count,
+            )
         }
         PartKind::Knob => (Side::Bottom, 30. + 35. * index),
         // The bus on one side and the four inputs on the other.

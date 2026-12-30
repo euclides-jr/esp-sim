@@ -1,16 +1,57 @@
 //! Connects an ST77xx panel to esp-emu's SPI transfers and control pins.
-use super::protocol::{first_packed, nested, scalar};
-use crate::domain::{
-    SpiDisplayRoute,
-    light::Light,
-    st77xx::{St77xx, WAVESHARE_35_LCD_F},
+use super::protocol::{
+    Bus, Claim, bus_reply, connect, first_packed, nested, read_frame, register, scalar,
 };
-use std::time::{Duration, Instant};
+use crate::{
+    application::SimulationEvent,
+    domain::{
+        SpiDisplayRoute,
+        light::Light,
+        st77xx::{St77xx, WAVESHARE_35_LCD_F},
+    },
+};
+use std::{
+    io,
+    net::{SocketAddr, TcpStream},
+    thread,
+    time::{Duration, Instant},
+};
 
 /// Firmware may send thousands of transfers per picture; show at most 30 pictures a second.
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
-pub(super) struct Lcd {
+/// Connects a panel and keeps it up to date until the simulation ends. Transfers do not
+/// say which chip select they are for, but esp-emu sends each to the connection that
+/// claimed it, so every panel has its own.
+pub(super) fn attach(
+    address: SocketAddr,
+    route: &SpiDisplayRoute,
+    events: async_channel::Sender<SimulationEvent>,
+) -> io::Result<()> {
+    let mut stream = connect(address)?;
+    let claims = [Claim::gpio([], route.rst, route.bl), Claim::spi(route)];
+    let pin_levels = register(&mut stream, &route.id, &claims)?;
+    let mut lcd = Lcd::new(route.clone(), pin_levels);
+    thread::spawn(move || {
+        while let Ok((_, payload)) = read_frame(&mut stream) {
+            if lcd.handle(&payload, &mut stream).is_err() {
+                return;
+            }
+            // Clock messages keep arriving while the bus is idle, so the last write of a
+            // picture is always shown.
+            if let Some((id, frame)) = lcd.poll_frame()
+                && events
+                    .send_blocking(SimulationEvent::display(id, frame))
+                    .is_err()
+            {
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+struct Lcd {
     route: SpiDisplayRoute,
     controller: St77xx,
     backlight: Light,
@@ -22,7 +63,7 @@ pub(super) struct Lcd {
     shown: Instant,
 }
 impl Lcd {
-    pub(super) fn new(route: SpiDisplayRoute, pin_levels: u64) -> Self {
+    fn new(route: SpiDisplayRoute, pin_levels: u64) -> Self {
         let high = |pin: u8| pin_levels & (1 << pin) != 0;
         // The module pulls an unwired backlight input low and an unwired reset high.
         let backlight = Light::new(route.bl.is_some_and(high));
@@ -36,7 +77,32 @@ impl Lcd {
             shown: Instant::now(),
         }
     }
-    pub(super) fn pin_changed(&mut self, pin: u8, high: bool) {
+    fn handle(&mut self, payload: &[u8], stream: &mut TcpStream) -> io::Result<()> {
+        if let Some(request) = nested(payload, 7)
+            && let Some(transfer) = nested(request, 3)
+        {
+            self.transfer(transfer);
+            // Writes need no answer. The panel has no MISO wire, so a read is answered
+            // as an undriven line.
+            if scalar(transfer, 4).unwrap_or(0) != 0 {
+                let id = scalar(request, 1).unwrap_or(0);
+                bus_reply(stream, Bus::Spi, id, false, &[])?;
+            }
+        }
+        if let Some(reset) = nested(payload, 9) {
+            self.chip_reset(scalar(reset, 1).unwrap_or(0));
+        }
+        if let Some(pwm) = nested(payload, 12) {
+            let field = |number| scalar(pwm, number).unwrap_or(0);
+            self.pwm_changed(field(1) as u8, field(2), field(3));
+        }
+        if let Some(gpio) = nested(payload, 3) {
+            let field = |number| scalar(gpio, number).unwrap_or(0);
+            self.pin_changed(field(1) as u8, field(2) != 0);
+        }
+        Ok(())
+    }
+    fn pin_changed(&mut self, pin: u8, high: bool) {
         if self.route.bl == Some(pin) {
             self.backlight.set_level(high);
             self.backlight_changed();
@@ -49,7 +115,7 @@ impl Lcd {
             }
         }
     }
-    pub(super) fn pwm_changed(&mut self, pin: u8, period_ns: u64, high_ns: u64) {
+    fn pwm_changed(&mut self, pin: u8, period_ns: u64, high_ns: u64) {
         if self.route.bl == Some(pin) {
             self.backlight.set_pwm(period_ns, high_ns);
             self.backlight_changed();
@@ -61,13 +127,13 @@ impl Lcd {
         self.lit = self.lit.max(brightness);
     }
     /// The chip reset and let go of its pins. The panel itself keeps its picture.
-    pub(super) fn chip_reset(&mut self, pin_levels: u64) {
+    fn chip_reset(&mut self, pin_levels: u64) {
         for pin in [self.route.rst, self.route.bl].into_iter().flatten() {
             self.pin_changed(pin, pin_levels & (1 << pin) != 0);
         }
     }
     /// One SpiTransfer. D/C comes from the pin levels sampled as it was clocked.
-    pub(super) fn transfer(&mut self, transfer: &[u8]) {
+    fn transfer(&mut self, transfer: &[u8]) {
         let mosi = nested(transfer, 13).and_then(first_packed);
         if self.in_reset || mosi.is_some_and(|pin| pin != u64::from(self.route.mosi)) {
             return;
@@ -88,7 +154,7 @@ impl Lcd {
         }
     }
     /// The next picture, if something changed and the last one is old enough.
-    pub(super) fn poll_frame(&mut self) -> Option<(String, Vec<u8>)> {
+    fn poll_frame(&mut self) -> Option<(String, Vec<u8>)> {
         if !self.dirty || self.shown.elapsed() < FRAME_INTERVAL {
             return None;
         }

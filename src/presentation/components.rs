@@ -88,8 +88,13 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                 .get(&part.id)
                 .cloned()
                 .unwrap_or_else(|| vec![0; 1024]);
+            let address = studio.layout.oled_address(&part.id).unwrap_or(0x3c);
             body(studio, part, 0x123253, cx)
-                .child(caption("SSD1306 · 128×64 · 0x3C", 8., z))
+                .child(caption(
+                    format!("SSD1306 · 128×64 · 0x{address:02X}"),
+                    8.,
+                    z,
+                ))
                 .child(
                     oled_glass(frame)
                         .absolute()

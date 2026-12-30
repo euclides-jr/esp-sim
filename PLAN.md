@@ -131,7 +131,7 @@ The next parts to add this way are listed under [Remaining steps](#remaining-ste
 
 ## SSD1306 OLED integration
 
-Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22/D4 and SCL to GPIO23/D5. Restart simulation with the rebuilt bundled demo firmware. It sends a static mountain-and-sun image while continuing the LED/button loop. The display supports SSD1306 display power, inverse mode, address windows, page addressing, horizontal and vertical writes. Scrolling, orientation remap, and readback are not implemented. One display at fixed address 0x3C is supported. The canvas module outline is a native GPUI visualization.
+Add OLED from the catalog, connect VCC to 3V3 and GND to GND, then SDA to GPIO22/D4 and SCL to GPIO23/D5. Restart simulation with the rebuilt bundled demo firmware. It sends a static mountain-and-sun image while continuing the LED/button loop. The display supports SSD1306 display power, inverse mode, address windows, page addressing, horizontal and vertical writes. Scrolling, orientation remap, and readback are not implemented. ADDR selects address 0x3C (open or GND) or 0x3D (VCC), so a circuit can have two. The canvas module outline is a native GPUI visualization.
 
 The firmware uses the published esp-hal 1.2.2. An earlier vendored patch worked around an I2C defect in esp-emu 1.0.0-rc2 (SR.RESP_REC stayed clear); esp-emu fixed it in 1.2.0, and the patch was removed when the minimum became 1.7.0. The application adapter sends normal protocol ACK/data replies.
 
@@ -154,6 +154,8 @@ Command 2 registers stay locked until F0h C3h/96h, and COLMOD powers up as 18-bi
 
 `cargo run --bin lcd_probe` runs the `mipidsi` ST7796 driver from the `test-card` binary in `examples/c6-lcd-demo` in the emulator and checks orientation, colors, and ongoing updates.
 
+Several panels can share every signal except CS. A transfer names only a chip-select slot, not a pin, so each panel has its own co-simulation connection (`lcd::attach`), and esp-emu sends it the transfers of the CS pin it claimed. `cargo run --bin displays_probe` checks two LCDs and two OLEDs with the `four-displays` binary, which drives CS as a GPIO; chip selects driven by the SPI controller are not tested with several panels.
+
 ## Wire routing
 
 `src/presentation/wire_router.rs` is pure geometry: part rectangles and pins in, polylines and junctions out. Each wire is an A* search over 10-unit lanes plus one lane per pin, as in JointJS's manhattan router. As in libavoid, bends, crossings, and sharing a lane with another net have a price; a net may join its own wires cheaply, which forms branches. Wires are then rerouted around each other for two more passes (one pass in total while dragging). Junctions follow KiCad: a dot only where three or more branches of a net meet. No code was copied from these projects. Parts are expensive rather than impassable, so overlapping parts still get wires.
@@ -170,12 +172,11 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **Allow more than one OLED and LCD per circuit.**
-2. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
-3. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
-4. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
-5. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-6. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+1. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
+2. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
+3. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
+4. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+5. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 

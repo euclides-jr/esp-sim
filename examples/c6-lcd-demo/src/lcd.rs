@@ -1,12 +1,12 @@
 //! Waveshare 3.5inch RPi LCD (F) on a XIAO ESP32C6.
 //! Pins follow the XIAO adapter: BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10.
-use embedded_hal::spi::{ErrorType, SpiBus};
+use embedded_hal::spi::{ErrorType, SpiBus, SpiDevice};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_hal::{
     Blocking,
     delay::Delay,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
-    peripherals::{LEDC, Peripherals},
+    peripherals::{GPIO18, GPIO19, LEDC, Peripherals, SPI2},
     spi::{
         Mode,
         master::{Address, Command, Config, DataMode, Spi},
@@ -14,7 +14,7 @@ use esp_hal::{
     time::Rate,
 };
 use mipidsi::{
-    Builder,
+    Builder, NoResetPin,
     interface::SpiInterface,
     models::ST7796,
     options::{ColorInversion, ColorOrder, Orientation},
@@ -30,6 +30,19 @@ pub type Display<'a> =
 /// SPI without a read phase, since the panel has no MISO wire. `Spi::write` is
 /// full-duplex, and the emulator pauses for an answer to every read.
 pub struct WriteOnly(Spi<'static, Blocking>);
+impl WriteOnly {
+    pub fn new(spi: SPI2<'static>, sclk: GPIO19<'static>, mosi: GPIO18<'static>) -> Self {
+        let config = Config::default()
+            .with_frequency(Rate::from_mhz(40))
+            .with_mode(Mode::_0);
+        Self(
+            Spi::new(spi, config)
+                .unwrap()
+                .with_sck(sclk)
+                .with_mosi(mosi),
+        )
+    }
+}
 impl ErrorType for WriteOnly {
     type Error = esp_hal::spi::Error;
 }
@@ -71,7 +84,20 @@ pub struct Board<'a> {
     pub button: Input<'static>,
 }
 
-/// Start the panel.
+/// A panel to start with `init`, after adding its reset pin if that is wired.
+pub fn panel<'a, Device: SpiDevice>(
+    device: Device,
+    dc: Output<'static>,
+    buffer: &'a mut [u8],
+) -> Builder<SpiInterface<'a, Device, Output<'static>>, ST7796, NoResetPin> {
+    // The panel is IPS with BGR subpixels, and its source lines run right to left.
+    Builder::new(ST7796, SpiInterface::new(device, dc, buffer))
+        .color_order(ColorOrder::Bgr)
+        .invert_colors(ColorInversion::Inverted)
+        .orientation(Orientation::new().flip_horizontal())
+}
+
+/// Start the board's one panel.
 pub fn init(p: Peripherals, buffer: &mut [u8]) -> Board<'_> {
     let mut delay = Delay::new();
     let output = OutputConfig::default();
@@ -79,22 +105,10 @@ pub fn init(p: Peripherals, buffer: &mut [u8]) -> Board<'_> {
     let cs = Output::new(p.GPIO1, Level::High, output);
     let reset = Output::new(p.GPIO2, Level::High, output);
     let dc = Output::new(p.GPIO21, Level::Low, output);
-    let spi = Spi::new(
-        p.SPI2,
-        Config::default()
-            .with_frequency(Rate::from_mhz(40))
-            .with_mode(Mode::_0),
-    )
-    .unwrap()
-    .with_sck(p.GPIO19)
-    .with_mosi(p.GPIO18);
-    let device = ExclusiveDevice::new(WriteOnly(spi), cs, delay).unwrap();
-    // The panel is IPS with BGR subpixels, and its source lines run right to left.
-    let display = Builder::new(ST7796, SpiInterface::new(device, dc, buffer))
+    let spi = WriteOnly::new(p.SPI2, p.GPIO19, p.GPIO18);
+    let device = ExclusiveDevice::new(spi, cs, delay).unwrap();
+    let display = panel(device, dc, buffer)
         .reset_pin(reset)
-        .color_order(ColorOrder::Bgr)
-        .invert_colors(ColorInversion::Inverted)
-        .orientation(Orientation::new().flip_horizontal())
         .init(&mut delay)
         .unwrap();
     Board {

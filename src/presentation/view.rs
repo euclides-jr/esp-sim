@@ -290,6 +290,16 @@ impl Render for Studio {
                                         "ADC · ADDR open or GND 0x48, VCC 0x49, SDA 0x4A, SCL 0x4B"
                                     } else if self.layout.components.iter().any(|p| {
                                         p.id == self.selected
+                                            && p.kind == crate::domain::PartKind::Oled
+                                    }) {
+                                        "128×64 over I2C · ADDR open or GND 0x3C, VCC 0x3D"
+                                    } else if self.layout.components.iter().any(|p| {
+                                        p.id == self.selected
+                                            && p.kind == crate::domain::PartKind::Sht31
+                                    }) {
+                                        "Temperature and humidity sensor · address 0x44"
+                                    } else if self.layout.components.iter().any(|p| {
+                                        p.id == self.selected
                                             && p.kind == crate::domain::PartKind::Tca9548a
                                     }) {
                                         "Eight I2C channels · 0x70, plus 1, 2 and 4 for A0, A1 and A2 at VCC"

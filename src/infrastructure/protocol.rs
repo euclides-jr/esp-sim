@@ -1,6 +1,7 @@
+use crate::domain::{DisplayRoute, SpiDisplayRoute};
 use std::{
     io::{self, Read, Write},
-    net::TcpStream,
+    net::{SocketAddr, TcpStream},
 };
 fn varint(mut n: u64, o: &mut Vec<u8>) {
     while n >= 128 {
@@ -18,51 +19,63 @@ pub(super) fn bytes(n: u32, b: &[u8], o: &mut Vec<u8>) {
     varint(b.len() as u64, o);
     o.extend_from_slice(b)
 }
-pub(super) fn register(s: &mut TcpStream, wiring: &crate::domain::Wiring) -> io::Result<u64> {
-    let mut gpio = vec![];
-    fld(
-        1,
-        wiring
-            .buttons
-            .iter()
-            .fold(0, |mask, (_, pin)| mask | (1u64 << pin)),
-        &mut gpio,
-    );
-    let mask = |pins: &mut dyn Iterator<Item = u8>| pins.fold(0, |mask, pin| mask | (1u64 << pin));
-    // Every edge of a reset, but only the waveform of a light: watching a pin that
-    // carries PWM would report thousands of edges a second.
-    let resets = mask(&mut wiring.lcds.iter().filter_map(|lcd| lcd.rst));
-    let backlights = wiring.lcds.iter().filter_map(|lcd| lcd.bl);
-    let lights = mask(&mut backlights.chain(wiring.leds.iter().map(|(_, pin)| *pin)));
-    fld(2, resets, &mut gpio);
-    fld(3, lights, &mut gpio);
-    let mut claim = vec![];
-    bytes(1, &gpio, &mut claim);
+/// Connects to esp-emu, which counts every connection as a device of its own.
+pub(super) fn connect(address: SocketAddr) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect(address)?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
+}
+/// Something of the chip that a connection takes part in.
+pub(super) struct Claim(Vec<u8>);
+impl Claim {
+    fn new(kind: u32, fields: &[u8]) -> Self {
+        let mut claim = vec![];
+        bytes(kind, fields, &mut claim);
+        Self(claim)
+    }
+    /// Pins to drive, to follow every edge of, and to follow only the waveform of:
+    /// watching a pin that carries PWM would report thousands of edges a second.
+    pub(super) fn gpio(
+        driven: impl IntoIterator<Item = u8>,
+        edges: impl IntoIterator<Item = u8>,
+        lights: impl IntoIterator<Item = u8>,
+    ) -> Self {
+        fn mask(pins: impl IntoIterator<Item = u8>) -> u64 {
+            pins.into_iter().fold(0, |mask, pin| mask | (1 << pin))
+        }
+        let mut gpio = vec![];
+        fld(1, mask(driven), &mut gpio);
+        fld(2, mask(edges), &mut gpio);
+        fld(3, mask(lights), &mut gpio);
+        Self::new(1, &gpio)
+    }
+    pub(super) fn i2c(display: &DisplayRoute) -> Self {
+        let mut i2c = vec![];
+        fld(1, display.address.into(), &mut i2c);
+        fld(2, display.scl.into(), &mut i2c);
+        fld(3, display.sda.into(), &mut i2c);
+        Self::new(2, &i2c)
+    }
+    pub(super) fn spi(lcd: &SpiDisplayRoute) -> Self {
+        let mut spi = vec![];
+        fld(1, lcd.cs.into(), &mut spi);
+        fld(2, lcd.sclk.into(), &mut spi);
+        fld(3, lcd.mosi.into(), &mut spi);
+        Self::new(3, &spi)
+    }
+    /// The chip's reset pin.
+    pub(super) fn en() -> Self {
+        Self::new(19, &[])
+    }
+}
+/// Introduces a connection by name. Returns the level of every pin.
+pub(super) fn register(s: &mut TcpStream, name: &str, claims: &[Claim]) -> io::Result<u64> {
     let mut reg = vec![];
     fld(1, 1, &mut reg);
-    bytes(2, b"desktop-demo", &mut reg);
-    bytes(3, &claim, &mut reg);
-    for display in &wiring.displays {
-        let mut i2c = vec![];
-        fld(1, 0x3c, &mut i2c);
-        fld(2, display.scl as u64, &mut i2c);
-        fld(3, display.sda as u64, &mut i2c);
-        let mut claim = vec![];
-        bytes(2, &i2c, &mut claim);
-        bytes(3, &claim, &mut reg);
+    bytes(2, name.as_bytes(), &mut reg);
+    for Claim(claim) in claims {
+        bytes(3, claim, &mut reg);
     }
-    for lcd in &wiring.lcds {
-        let mut spi = vec![];
-        fld(1, lcd.cs as u64, &mut spi);
-        fld(2, lcd.sclk as u64, &mut spi);
-        fld(3, lcd.mosi as u64, &mut spi);
-        let mut claim = vec![];
-        bytes(3, &spi, &mut claim);
-        bytes(3, &claim, &mut reg);
-    }
-    let mut en = vec![];
-    bytes(19, &[], &mut en);
-    bytes(3, &en, &mut reg);
     let mut msg = vec![];
     bytes(4, &reg, &mut msg);
     send(s, &msg)?;

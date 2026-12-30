@@ -1,5 +1,5 @@
 use super::{
-    lcd::Lcd,
+    lcd,
     parts::{Controls, Parts},
     protocol::*,
 };
@@ -110,6 +110,27 @@ fn address_after(line: &str, announcement: &str) -> Option<SocketAddr> {
     address.trim().parse().ok()
 }
 
+/// Connects the circuit to the chip. Returns the connection of everything but the LCDs,
+/// and the level of every pin.
+fn join(
+    address: SocketAddr,
+    wiring: &crate::domain::Wiring,
+    events: &async_channel::Sender<SimulationEvent>,
+) -> io::Result<(TcpStream, u64)> {
+    for route in &wiring.lcds {
+        lcd::attach(address, route, events.clone())?;
+    }
+    let pins = |parts: &[(String, u8)]| parts.iter().map(|(_, pin)| *pin).collect::<Vec<_>>();
+    let mut claims = vec![
+        Claim::gpio(pins(&wiring.buttons), [], pins(&wiring.leds)),
+        Claim::en(),
+    ];
+    claims.extend(wiring.displays.iter().map(Claim::i2c));
+    let mut stream = connect(address)?;
+    let levels = register(&mut stream, "esp-sim", &claims)?;
+    Ok((stream, levels))
+}
+
 #[derive(Default)]
 pub struct EspEmulator {
     sensor_readings: std::collections::HashMap<String, crate::domain::sht31::Reading>,
@@ -194,22 +215,12 @@ impl Simulator for EspEmulator {
                 .cosim
                 .recv()
                 .unwrap_or_else(|closed| Err(closed.to_string()))
-                .and_then(|address| TcpStream::connect(address).map_err(|e| e.to_string()));
-            let mut s = match connection {
-                Ok(s) => s,
+                .and_then(|address| join(address, &wiring, &tx).map_err(|e| e.to_string()));
+            let (mut s, initial_levels) = match connection {
+                Ok(joined) => joined,
                 Err(error) => {
                     let _ = tx.send_blocking(SimulationEvent::serial(format!(
                         "Co-simulation connection failed: {error}"
-                    )));
-                    return;
-                }
-            };
-            let _ = s.set_nodelay(true);
-            let initial_levels = match register(&mut s, &wiring) {
-                Ok(levels) => levels,
-                Err(error) => {
-                    let _ = tx.send_blocking(SimulationEvent::serial(format!(
-                        "Co-simulation failed: {error}"
                     )));
                     return;
                 }
@@ -226,11 +237,10 @@ impl Simulator for EspEmulator {
                 .collect();
             *gpio.lock().unwrap() = s.try_clone().ok();
             let _ = tx.send_blocking(SimulationEvent::started());
-            let mut display = crate::domain::ssd1306::Ssd1306::default();
-            let mut lcds: Vec<_> = wiring
-                .lcds
+            let mut oleds: Vec<_> = wiring
+                .displays
                 .iter()
-                .map(|route| Lcd::new(route.clone(), initial_levels))
+                .map(|route| (route, crate::domain::ssd1306::Ssd1306::default()))
                 .collect();
             while let Ok((topic, payload)) = read_frame(&mut s) {
                 if let Some(request) = nested(&payload, 7) {
@@ -238,10 +248,13 @@ impl Simulator for EspEmulator {
                         let read_len = scalar(transaction, 4).unwrap_or(0) as usize;
                         let write = nested(transaction, 3).unwrap_or(&[]);
                         let addr = scalar(transaction, 2).unwrap_or(0);
-                        let (ack, data) = if addr == 0x3c && !wiring.displays.is_empty() {
+                        let oled = oleds
+                            .iter_mut()
+                            .find(|(route, _)| u64::from(route.address) == addr);
+                        let (ack, data) = if let Some((route, display)) = oled {
                             display.write(write);
                             let _ = tx.send_blocking(SimulationEvent::display(
-                                wiring.displays[0].id.clone(),
+                                route.id.clone(),
                                 display.frame(),
                             ));
                             (true, vec![0; read_len.min(4096)])
@@ -253,19 +266,6 @@ impl Simulator for EspEmulator {
                             return;
                         }
                     }
-                    if let Some(transfer) = nested(request, 3) {
-                        for lcd in &mut lcds {
-                            lcd.transfer(transfer);
-                        }
-                        // Writes need no answer. The panel has no MISO wire, so a read
-                        // is answered as an undriven line.
-                        if scalar(transfer, 4).unwrap_or(0) != 0 {
-                            let id = scalar(request, 1).unwrap_or(0);
-                            if bus_reply(&mut s, Bus::Spi, id, false, &[]).is_err() {
-                                return;
-                            }
-                        }
-                    }
                 }
                 // Time starts over at a chip reset.
                 if topic == "SIM/CLOCK" || topic == "SIM/RESET" {
@@ -273,9 +273,6 @@ impl Simulator for EspEmulator {
                 }
                 if let Some(reset) = nested(&payload, 9) {
                     let levels = scalar(reset, 1).unwrap_or(0);
-                    for lcd in &mut lcds {
-                        lcd.chip_reset(levels);
-                    }
                     for led in &mut leds {
                         led.light.set_level(levels & (1u64 << led.pin) != 0);
                     }
@@ -284,9 +281,6 @@ impl Simulator for EspEmulator {
                     let pin = scalar(pwm, 1).unwrap_or(0) as u8;
                     let period = scalar(pwm, 2).unwrap_or(0);
                     let high = scalar(pwm, 3).unwrap_or(0);
-                    for lcd in &mut lcds {
-                        lcd.pwm_changed(pin, period, high);
-                    }
                     for led in leds.iter_mut().filter(|led| led.pin == pin) {
                         led.light.set_pwm(period, high);
                     }
@@ -294,9 +288,6 @@ impl Simulator for EspEmulator {
                 if let Some(gpio) = nested(&payload, 3) {
                     let pin = scalar(gpio, 1).unwrap_or(0) as u8;
                     let on = scalar(gpio, 2).unwrap_or(0) != 0;
-                    for lcd in &mut lcds {
-                        lcd.pin_changed(pin, on);
-                    }
                     for led in leds.iter_mut().filter(|led| led.pin == pin) {
                         led.light.set_level(on);
                     }
@@ -304,16 +295,6 @@ impl Simulator for EspEmulator {
                 for (id, brightness) in leds.iter_mut().filter_map(Led::poll) {
                     if tx
                         .send_blocking(SimulationEvent::led(id, brightness))
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-                // Clock messages keep arriving while the bus is idle, so the last
-                // write of a picture is always shown.
-                for (id, frame) in lcds.iter_mut().filter_map(Lcd::poll_frame) {
-                    if tx
-                        .send_blocking(SimulationEvent::display(id, frame))
                         .is_err()
                     {
                         return;

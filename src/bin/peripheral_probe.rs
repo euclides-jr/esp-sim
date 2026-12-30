@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let mut wiring = domain::Layout::default().wiring()?;
     wiring.displays.push(domain::DisplayRoute {
+        address: 0x3c,
         id: "oled".into(),
         sda: 22,
         scl: 23,

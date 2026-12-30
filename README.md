@@ -67,6 +67,7 @@ source assets and firmware build.
 - Second LED and resistor on GPIO21/D3, faded by the LEDC peripheral.
 - Knob: VCC→3V3, GND→GND, SIG→GPIO0/D0. Drag it up or down, or scroll on it, to turn it.
 - OLED: VCC→3V3, GND→GND, SDA→GPIO22/D4, SCL→GPIO23/D5, address 0x3C.
+  A second one can share the pins at 0x3D, with ADDR wired to VCC.
 - SHT31: same power and I2C pins, address 0x44, one per bus. Its canvas controls adjust
   temperature/humidity.
 
@@ -105,9 +106,19 @@ this app ran at about half of real time that way.
 As on the real panel, firmware must select BGR order and inverted colors, and flip
 horizontally (MADCTL MX, or SS in register B6h after unlocking it); otherwise colors
 or orientation look wrong. Touch (GT911), display readback, hardware scrolling,
-partial/idle modes, and gamma are not simulated; one LCD per
-circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
+partial/idle modes, and gamma are not simulated. `cargo run --bin lcd_probe` checks the picture end to end using the
 example's second binary, `test-card`.
+
+Several LCDs can share every signal except CS, which each needs for itself. The third
+binary, `four-displays`, drives two LCDs and two OLEDs at once; `cargo run --bin
+displays_probe` checks it. Its circuit is wide, so zoom out with the wheel:
+
+```sh
+cd examples/c6-lcd-demo
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/four-displays target/four-displays.bin
+cd four-displays
+../../../target/debug/esp-sim
+```
 
 ## ADS1115 external ADC
 

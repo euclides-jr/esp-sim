@@ -12,6 +12,10 @@ path = "src/bin/main.rs"
 name = "test-card"
 path = "src/bin/test_card.rs"
 
+[[bin]]
+name = "four-displays"
+path = "src/bin/four_displays.rs"
+
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32c6", "unstable"] }
 embedded-hal = "1.0.0"
@@ -23,6 +27,7 @@ esp-alloc = { version = "0.11.0", features = ["esp32c6"] }
 slint = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "renderer-software", "libm", "unsafe-single-threaded"] }
 embedded-hal-bus = "0.3.0"
 mipidsi = "0.10.0"
+ssd1306 = "0.10.0"
 
 [build-dependencies]
 slint-build = "=1.18.1"
