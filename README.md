@@ -109,6 +109,27 @@ partial/idle modes, and gamma are not simulated; one LCD per
 circuit. `cargo run --bin lcd_probe` checks the picture end to end using the
 example's second binary, `test-card`.
 
+## ADS1115 external ADC
+
+"Add ADS1115" places a four-channel 16-bit ADC. Wire VCC→3V3, GND→GND, and SCL and SDA to
+any two GPIOs. ADDR sets the address: open or GND is 0x48, VCC 0x49, SDA 0x4A, SCL 0x4B,
+so up to four can share a bus. An input measures a knob wired to it, 3V3 or GND, and
+reads 0 V when open. A knob's SIG can go to an input, to an ADC pin of the chip, or to
+both. GPIO outputs cannot be measured, and buttons on an input have no effect.
+
+`examples/c6-adc-demo` prints all four inputs whenever one changes. Its circuit has two
+knobs, on A0 and A1, and 3V3 on A2:
+
+```sh
+cd examples/c6-adc-demo
+cargo build --release --locked
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-adc-demo target/c6-adc-demo.bin
+../../target/debug/esp-sim   # after `cargo build --bin esp-sim` in the repository root
+```
+
+A conversion takes no time in the simulator, and the comparator (ALERT/RDY pin) is not
+simulated. `cargo run --bin adc_probe` checks the readings end to end.
+
 `cargo run --bin peripheral_probe` checks OLED image bytes and sensor readings with
 the real emulator, and `cargo run --bin lifecycle_probe` checks chip reset, two
 simulations side by side, and that a killed app leaves no emulator behind. Each simulation gets its own port, so several windows and

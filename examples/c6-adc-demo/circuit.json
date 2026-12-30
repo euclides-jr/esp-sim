@@ -1,0 +1,150 @@
+{
+  "version": 2,
+  "firmware": "target/c6-adc-demo.bin",
+  "components": [
+    {
+      "id": "board",
+      "kind": "esp32c6",
+      "position": [
+        40,
+        60
+      ]
+    },
+    {
+      "id": "adc",
+      "kind": "ads1115",
+      "position": [
+        470,
+        90
+      ]
+    },
+    {
+      "id": "knob1",
+      "kind": "knob",
+      "position": [
+        725,
+        40
+      ]
+    },
+    {
+      "id": "knob2",
+      "kind": "knob",
+      "position": [
+        725,
+        260
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "adc",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "adc",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "adc",
+        "pin": "SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO23"
+      }
+    },
+    {
+      "from": {
+        "component": "adc",
+        "pin": "SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO22"
+      }
+    },
+    {
+      "from": {
+        "component": "knob1",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "knob1",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "knob1",
+        "pin": "SIG"
+      },
+      "to": {
+        "component": "adc",
+        "pin": "A0"
+      }
+    },
+    {
+      "from": {
+        "component": "knob2",
+        "pin": "VCC"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    },
+    {
+      "from": {
+        "component": "knob2",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "knob2",
+        "pin": "SIG"
+      },
+      "to": {
+        "component": "adc",
+        "pin": "A1"
+      }
+    },
+    {
+      "from": {
+        "component": "adc",
+        "pin": "A2"
+      },
+      "to": {
+        "component": "board",
+        "pin": "3V3"
+      }
+    }
+  ]
+}

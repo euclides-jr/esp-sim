@@ -121,7 +121,9 @@ Pin hit testing and interactive wire creation/removal are implemented: select tw
 
 ## Parts run by esp-emu
 
-The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastructure/parts.rs` turns such components into a board file for `--cosim-board` and operates them over `--control-tcp`; everything else stays on the co-simulation socket, side by side on one chip. The knob's SIG must be on an ADC pin, which the domain checks because esp-emu refuses to start otherwise. Knob positions are session state, like sensor readings.
+The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastructure/parts.rs` turns such components into a board file for `--cosim-board` and operates them over `--control-tcp`; everything else stays on the co-simulation socket, side by side on one chip. If the knob's SIG is on a GPIO, it must be an ADC pin, which the domain checks because esp-emu refuses to start otherwise. Knob positions are session state, like sensor readings.
+
+The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The domain says what each ADC input measures (`AnalogSource`), and `parts.rs` turns a shared wire into a board-file `net` wire: on the knob's GPIO if it has one, otherwise on a number from 64. Only parts esp-emu runs can share these nets, not parts on the co-simulation socket. `cargo run --bin adc_probe` checks this with `examples/c6-adc-demo`.
 
 The next parts to add this way are listed under [Remaining steps](#remaining-steps).
 
@@ -166,14 +168,13 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **External ADC (ADS1115) with a knob wired straight into it.** Make it a new example with its own circuit and firmware; the GPIO demo canvas is full. It needs board-file `net` wires numbered from 64, nets with no board pin in the domain model, artwork, saving, and a probe. Such nets can only join parts esp-emu runs itself, not parts on the co-simulation socket.
-2. **I2C switch (TCA9548A) with two SHT31s at the same address.** The sensors behind the switch must also be esp-emu parts, for the same reason.
-3. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED, SHT31, and LCD per circuit.
-4. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
-5. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
-6. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
-7. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-8. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+1. **I2C switch (TCA9548A) with two SHT31s at the same address.** The sensors behind the switch must also be esp-emu parts, because nets with no GPIO cannot reach parts on the co-simulation socket. `parts.rs` already numbers such nets for the ADS1115.
+2. **Save part settings with the circuit:** knob positions and sensor readings are lost on closing. Then allow more than one OLED, SHT31, and LCD per circuit.
+3. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
+4. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
+5. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
+6. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+7. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
@@ -181,6 +182,7 @@ Smaller known gaps:
 - Wires cannot be bent by hand.
 - The title bar has no minimize or close button, and only GNOME has been tested.
 - LCD touch (GT911), readback, and hardware scrolling are not simulated.
+- An ADS1115 input cannot measure a GPIO output, a button, or a resistor divider.
 - PWM brightness is tested with LEDC only, not MCPWM.
 - `examples/c6-gpio-demo` has one existing clippy warning (`chunks_exact`).
 

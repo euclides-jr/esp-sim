@@ -32,7 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     wiring.leds.push(("fading".into(), 21));
     // A name with a space, which control commands could not carry.
-    wiring.knobs.push(("my knob".into(), 0));
+    wiring.knobs.push(domain::KnobRoute {
+        id: "my knob".into(),
+        pin: Some(0),
+    });
     let mut backend = infrastructure::emulator::EspEmulator::new(
         infrastructure::resources::Resources::discover()
             .assets

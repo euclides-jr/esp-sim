@@ -1,31 +1,37 @@
 use crate::domain::Layout;
 use std::io;
+#[derive(Default)]
 pub struct SimulationEvent {
+    /// The circuit is connected to the running chip.
+    pub started: bool,
     /// An LED and how bright it looks, from 0 to 1.
     pub led: Option<(String, f32)>,
     pub serial: String,
     pub display: Option<(String, Vec<u8>)>,
 }
 impl SimulationEvent {
+    pub fn started() -> Self {
+        Self {
+            started: true,
+            ..Default::default()
+        }
+    }
     pub fn serial(serial: String) -> Self {
         Self {
-            led: None,
             serial,
-            display: None,
+            ..Default::default()
         }
     }
     pub fn led(id: String, brightness: f32) -> Self {
         Self {
             led: Some((id, brightness)),
-            serial: String::new(),
-            display: None,
+            ..Default::default()
         }
     }
     pub fn display(id: String, frame: Vec<u8>) -> Self {
         Self {
-            led: None,
-            serial: String::new(),
             display: Some((id, frame)),
+            ..Default::default()
         }
     }
 }

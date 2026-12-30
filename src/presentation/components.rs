@@ -158,6 +158,19 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                 )
                 .child(note(format!("{percent:.0} %"), 101., z))
         }
+        PartKind::Ads1115 => body(studio, part, 0x1f3550, cx)
+            .child(caption("ADS1115", 8., z))
+            .child(note("16-bit ADC · I2C", 28., z))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(72. * z))
+                    .top(px(108. * z))
+                    .w(px(46. * z))
+                    .h(px(52. * z))
+                    .rounded(px(3. * z))
+                    .bg(rgb(0x11161d)),
+            ),
         PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
             .child(
                 div()

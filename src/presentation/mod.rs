@@ -297,6 +297,7 @@ impl Studio {
             crate::domain::PartKind::Sht31 => "sensor",
             crate::domain::PartKind::WaveshareLcd35F => "lcd",
             crate::domain::PartKind::Knob => "knob",
+            crate::domain::PartKind::Ads1115 => "adc",
             _ => "button",
         };
         let mut number = 1;
@@ -447,7 +448,7 @@ impl Studio {
         .detach();
     }
     fn show_event(&mut self, event: SimulationEvent, cx: &mut Context<Self>) {
-        if event.display.is_some() || event.led.is_some() {
+        if event.started {
             self.status = "Running · ESP32-C6".into();
         }
         if let Some((id, frame)) = event.display {

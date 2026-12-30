@@ -21,6 +21,7 @@ pub enum PartKind {
     Sht31,
     WaveshareLcd35F,
     Knob,
+    Ads1115,
 }
 impl PartKind {
     pub fn pins(self) -> &'static [&'static str] {
@@ -34,6 +35,7 @@ impl PartKind {
             Self::Resistor => &["1", "2"],
             Self::Oled | Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
             Self::Knob => &["GND", "SIG", "VCC"],
+            Self::Ads1115 => &["VCC", "GND", "SCL", "SDA", "ADDR", "A0", "A1", "A2", "A3"],
             Self::WaveshareLcd35F => &["VCC", "GND", "MOSI", "SCLK", "CS", "DC", "RST", "BL"],
         }
     }
@@ -173,6 +175,30 @@ pub struct SpiDisplayRoute {
     pub rst: Option<u8>,
     pub bl: Option<u8>,
 }
+/// A potentiometer across the supply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnobRoute {
+    pub id: String,
+    /// The ADC pin on its wiper. A knob may also feed only an external ADC.
+    pub pin: Option<u8>,
+}
+/// What an input of an external ADC measures.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum AnalogSource {
+    #[default]
+    Ground,
+    Supply,
+    /// The wiper of the knob with this ID.
+    Knob(String),
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdcRoute {
+    pub id: String,
+    pub scl: u8,
+    pub sda: u8,
+    pub address: u8,
+    pub inputs: [AnalogSource; 4],
+}
 #[derive(Clone, Default)]
 pub struct Wiring {
     pub lcds: Vec<SpiDisplayRoute>,
@@ -180,8 +206,8 @@ pub struct Wiring {
     pub sensors: Vec<DisplayRoute>,
     pub leds: Vec<(String, u8)>,
     pub buttons: Vec<(String, u8)>,
-    /// Knobs across the supply, with the wiper on an ADC pin.
-    pub knobs: Vec<(String, u8)>,
+    pub knobs: Vec<KnobRoute>,
+    pub adcs: Vec<AdcRoute>,
 }
 impl Layout {
     /// The net each connection belongs to: wires joined at a pin share a number.
@@ -348,11 +374,42 @@ impl Layout {
                     }
                 }
                 PartKind::Knob if powered(&part.id) => {
-                    if let Some(pin) = gpio(&part.id, "SIG") {
-                        if pin > LAST_ADC_GPIO {
-                            return Err("A knob needs an ADC pin: D0, D1, D2 or GPIO3".into());
+                    let pin = gpio(&part.id, "SIG");
+                    if pin.is_some_and(|pin| pin > LAST_ADC_GPIO) {
+                        return Err("A knob needs an ADC pin: D0, D1, D2 or GPIO3".into());
+                    }
+                    self.check_wiper(&part.id)?;
+                    wiring.knobs.push(KnobRoute {
+                        id: part.id.clone(),
+                        pin,
+                    });
+                }
+                PartKind::Ads1115 if powered(&part.id) => {
+                    if let (Some(scl), Some(sda)) = (gpio(&part.id, "SCL"), gpio(&part.id, "SDA")) {
+                        if scl == sda {
+                            return Err("ADS1115 SCL and SDA must use different GPIOs".into());
                         }
-                        wiring.knobs.push((part.id.clone(), pin));
+                        let address = self.ads1115_address(&part.id)?;
+                        if wiring
+                            .adcs
+                            .iter()
+                            .any(|adc| (adc.scl, adc.sda, adc.address) == (scl, sda, address))
+                        {
+                            return Err(format!(
+                                "Two ADS1115s share address 0x{address:02X}; wire one's ADDR to VCC, SDA or SCL"
+                            ));
+                        }
+                        let mut inputs = <[AnalogSource; 4]>::default();
+                        for (input, pin) in inputs.iter_mut().zip(["A0", "A1", "A2", "A3"]) {
+                            *input = self.analog_source(&part.id, pin)?;
+                        }
+                        wiring.adcs.push(AdcRoute {
+                            id: part.id.clone(),
+                            scl,
+                            sda,
+                            address,
+                            inputs,
+                        });
                     }
                 }
                 PartKind::WaveshareLcd35F if powered(&part.id) => {
@@ -387,6 +444,56 @@ impl Layout {
             }
         }
         Ok(wiring)
+    }
+    /// The address its ADDR pin selects. Breakout boards pull an unwired one to ground.
+    fn ads1115_address(&self, id: &str) -> Result<u8, String> {
+        let net = self.connected_pins((id, "ADDR"), true);
+        let on = |part: &str, pin: &str| net.contains(&(part.into(), pin.into()));
+        if on(id, "SDA") {
+            Ok(0x4a)
+        } else if on(id, "SCL") {
+            Ok(0x4b)
+        } else if on("board", "3V3") {
+            Ok(0x49)
+        } else if on("board", "GND") || !net.iter().any(|(part, _)| part == "board") {
+            Ok(0x48)
+        } else {
+            Err("ADS1115 ADDR must go to GND, VCC, SDA or SCL".into())
+        }
+    }
+    /// Knobs with their wiper on the same net as a pin.
+    fn wipers(&self, net: &HashSet<(String, String)>) -> Vec<&str> {
+        self.components
+            .iter()
+            .filter(|part| {
+                part.kind == PartKind::Knob && net.contains(&(part.id.clone(), "SIG".into()))
+            })
+            .map(|part| part.id.as_str())
+            .collect()
+    }
+    fn check_wiper(&self, id: &str) -> Result<(), String> {
+        let net = self.connected_pins((id, "SIG"), true);
+        if self.wipers(&net).len() > 1 {
+            return Err("Two knobs drive the same wire; give each its own ADC input".into());
+        }
+        if ["3V3", "GND"].map(|pin| net.contains(&("board".into(), pin.into()))) != [false; 2] {
+            return Err("A knob's SIG must not be wired to 3V3 or GND".into());
+        }
+        Ok(())
+    }
+    /// An input with nothing on it reads as ground.
+    fn analog_source(&self, id: &str, pin: &str) -> Result<AnalogSource, String> {
+        let net = self.connected_pins((id, pin), true);
+        if let Some(knob) = self.wipers(&net).first() {
+            return Ok(AnalogSource::Knob((*knob).into()));
+        }
+        match net.iter().find(|(part, _)| part == "board") {
+            Some((_, pin)) if pin == "3V3" => Ok(AnalogSource::Supply),
+            Some((_, pin)) if pin != "GND" => Err(format!(
+                "ADS1115 inputs can measure a knob, 3V3 or GND, not {pin}"
+            )),
+            _ => Ok(AnalogSource::Ground),
+        }
     }
 }
 
@@ -453,9 +560,94 @@ mod tests {
             wiring(&[power[0], power[1], ("SIG", "GPIO0")])
                 .unwrap()
                 .knobs,
-            [("knob".into(), 0)]
+            [KnobRoute {
+                id: "knob".into(),
+                pin: Some(0)
+            }]
         );
         assert!(wiring(&[power[0], power[1], ("SIG", "GPIO18")]).is_err());
+        assert!(wiring(&[power[0], power[1], ("SIG", "3V3")]).is_err());
+    }
+    /// A board, two knobs and two ADCs, all powered and the ADCs on one bus.
+    fn external_adcs(extra: &[(&str, &str)]) -> Result<Wiring, String> {
+        let end = |name: &str| {
+            let (component, pin) = name.split_once('.').unwrap();
+            PinRef {
+                component: component.into(),
+                pin: pin.into(),
+            }
+        };
+        let mut layout = Layout::default();
+        layout.components.retain(|p| p.kind == PartKind::Board);
+        layout.connections.clear();
+        let mut wires = vec![];
+        for (id, kind) in [
+            ("k0", PartKind::Knob),
+            ("k1", PartKind::Knob),
+            ("adc", PartKind::Ads1115),
+            ("adc2", PartKind::Ads1115),
+        ] {
+            layout.components.push(Component {
+                id: id.into(),
+                kind,
+                position: (0., 0.),
+            });
+            wires.push((format!("{id}.VCC"), "board.3V3"));
+            wires.push((format!("{id}.GND"), "board.GND"));
+            if kind == PartKind::Ads1115 {
+                wires.push((format!("{id}.SDA"), "board.GPIO22"));
+                wires.push((format!("{id}.SCL"), "board.GPIO23"));
+            }
+        }
+        wires.extend(extra.iter().map(|(from, to)| (from.to_string(), *to)));
+        layout
+            .connections
+            .extend(wires.iter().map(|(from, to)| Connection {
+                from: end(from),
+                to: end(to),
+            }));
+        layout.wiring()
+    }
+    #[test]
+    fn external_adc_reads_knobs_without_a_board_pin() {
+        let wiring = external_adcs(&[
+            ("adc2.ADDR", "adc2.VCC"),
+            ("k0.SIG", "adc.A0"),
+            ("k1.SIG", "adc.A3"),
+            ("k1.SIG", "board.GPIO0"),
+            ("adc.A1", "board.3V3"),
+            ("adc.A2", "board.GND"),
+        ])
+        .unwrap();
+        assert_eq!(
+            wiring.adcs[0].inputs,
+            [
+                AnalogSource::Knob("k0".into()),
+                AnalogSource::Supply,
+                AnalogSource::Ground,
+                AnalogSource::Knob("k1".into()),
+            ]
+        );
+        let pins: Vec<_> = wiring.knobs.iter().map(|knob| knob.pin).collect();
+        assert_eq!(pins, [None, Some(0)]);
+    }
+    #[test]
+    fn external_adc_address_follows_its_addr_pin() {
+        for (to, address) in [("adc2.VCC", 0x49), ("adc2.SDA", 0x4a), ("adc2.SCL", 0x4b)] {
+            let adcs = external_adcs(&[("adc2.ADDR", to)]).unwrap().adcs;
+            assert_eq!([adcs[0].address, adcs[1].address], [0x48, address]);
+        }
+        assert!(external_adcs(&[]).is_err(), "both at 0x48");
+        assert!(external_adcs(&[("adc2.ADDR", "board.GPIO0")]).is_err());
+    }
+    #[test]
+    fn external_adc_rejects_what_it_cannot_measure() {
+        let rejected = |wires: &[(&str, &str)]| {
+            external_adcs(&[&[("adc2.ADDR", "adc2.VCC")], wires].concat()).is_err()
+        };
+        assert!(!rejected(&[]));
+        assert!(rejected(&[("adc.A0", "board.GPIO0")]));
+        assert!(rejected(&[("k0.SIG", "adc.A0"), ("k1.SIG", "adc.A0")]));
     }
     #[test]
     fn lcd_routes_when_powered_and_reset_is_optional() {

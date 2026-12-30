@@ -63,6 +63,7 @@ fn kind_name(kind: PartKind) -> &'static str {
         PartKind::Sht31 => "sht31",
         PartKind::WaveshareLcd35F => "waveshare-3.5-rpi-lcd-f",
         PartKind::Knob => "knob",
+        PartKind::Ads1115 => "ads1115",
     }
 }
 fn parse_kind(name: &str) -> io::Result<PartKind> {
@@ -75,6 +76,7 @@ fn parse_kind(name: &str) -> io::Result<PartKind> {
         "sht31" => Ok(PartKind::Sht31),
         "waveshare-3.5-rpi-lcd-f" => Ok(PartKind::WaveshareLcd35F),
         "knob" => Ok(PartKind::Knob),
+        "ads1115" => Ok(PartKind::Ads1115),
         _ => Err(io::Error::other(format!("Unknown component kind {name}"))),
     }
 }

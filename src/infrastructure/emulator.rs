@@ -223,6 +223,7 @@ impl Simulator for EspEmulator {
                 })
                 .collect();
             *gpio.lock().unwrap() = s.try_clone().ok();
+            let _ = tx.send_blocking(SimulationEvent::started());
             let mut sensor = crate::domain::sht31::Sht31::default();
             let mut display = crate::domain::ssd1306::Ssd1306::default();
             let mut lcds: Vec<_> = wiring
