@@ -1,0 +1,226 @@
+{
+  "version": 2,
+  "firmware": "target/c6-parts-demo.bin",
+  "components": [
+    {
+      "id": "board",
+      "kind": "esp32c6",
+      "position": [
+        40,
+        60
+      ]
+    },
+    {
+      "id": "servo",
+      "kind": "sg90",
+      "position": [
+        430,
+        20
+      ]
+    },
+    {
+      "id": "encoder",
+      "kind": "ky040",
+      "position": [
+        430,
+        260
+      ]
+    },
+    {
+      "id": "dht",
+      "kind": "dht22",
+      "position": [
+        610,
+        20
+      ]
+    },
+    {
+      "id": "strip",
+      "kind": "ws2812",
+      "position": [
+        80,
+        510
+      ]
+    },
+    {
+      "id": "remote",
+      "kind": "vs1838b",
+      "position": [
+        690,
+        260
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO0"
+      },
+      "to": {
+        "component": "servo",
+        "pin": "SIG"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO1"
+      },
+      "to": {
+        "component": "encoder",
+        "pin": "CLK"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO2"
+      },
+      "to": {
+        "component": "encoder",
+        "pin": "DT"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO21"
+      },
+      "to": {
+        "component": "encoder",
+        "pin": "SW"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO22"
+      },
+      "to": {
+        "component": "dht",
+        "pin": "DATA"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO18"
+      },
+      "to": {
+        "component": "strip",
+        "pin": "DIN"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GPIO23"
+      },
+      "to": {
+        "component": "remote",
+        "pin": "OUT"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "3V3"
+      },
+      "to": {
+        "component": "servo",
+        "pin": "VCC"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "servo",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "3V3"
+      },
+      "to": {
+        "component": "encoder",
+        "pin": "VCC"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "encoder",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "3V3"
+      },
+      "to": {
+        "component": "dht",
+        "pin": "VCC"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "dht",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "3V3"
+      },
+      "to": {
+        "component": "strip",
+        "pin": "VCC"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "strip",
+        "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "3V3"
+      },
+      "to": {
+        "component": "remote",
+        "pin": "VCC"
+      }
+    },
+    {
+      "from": {
+        "component": "board",
+        "pin": "GND"
+      },
+      "to": {
+        "component": "remote",
+        "pin": "GND"
+      }
+    }
+  ]
+}

@@ -1,6 +1,9 @@
 use crate::{
     application::{LayoutStore, Project, Settings, SimulationEvent, Simulator},
-    domain::{Layout, PartKind},
+    domain::{
+        Layout, PartKind,
+        module::{Action, Shown},
+    },
 };
 use gpui::{Context, prelude::*};
 mod components;
@@ -22,7 +25,7 @@ struct ComponentDrag {
 }
 pub struct Studio {
     asset_root: std::path::PathBuf,
-    sensors: std::collections::HashMap<String, crate::domain::sht31::Reading>,
+    sensors: std::collections::HashMap<String, crate::domain::reading::Reading>,
     generation: u64,
     wire_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     pending_pin: Option<crate::domain::PinRef>,
@@ -46,6 +49,7 @@ pub struct Studio {
     pan: (f32, f32),
     selected: String,
     leds: std::collections::HashMap<String, f32>,
+    shown: std::collections::HashMap<String, Shown>,
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     status: String,
@@ -100,6 +104,7 @@ impl Studio {
             pan: (0., 0.),
             selected: "board".into(),
             leds: Default::default(),
+            shown: Default::default(),
             displays: Default::default(),
             lcds: Default::default(),
             status: "Ready".into(),
@@ -232,16 +237,26 @@ impl Studio {
     /// Up and right turn it up. The full range takes `TRAVEL` pixels.
     fn drag_knob(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         const TRAVEL: f32 = 150.;
+        const CLICK_TRAVEL: f32 = 12.;
         if event.pressed_button != Some(gpui::MouseButton::Left) {
             self.held_knob = None;
         }
-        let Some((id, pointer)) = &mut self.held_knob else {
+        let Some((id, pointer)) = self.held_knob.clone() else {
             return;
         };
-        let moved = event.position - *pointer;
-        *pointer = event.position;
-        let id = id.clone();
-        self.turn_knob(&id, f32::from(moved.x - moved.y) * 100. / TRAVEL, cx);
+        let moved = event.position - pointer;
+        let moved = f32::from(moved.x - moved.y);
+        if self.kind(&id) == Some(PartKind::Encoder) {
+            // Keep the pointer until it has moved far enough for a click.
+            let clicks = (moved / CLICK_TRAVEL).trunc();
+            if clicks != 0. {
+                self.held_knob = Some((id.clone(), event.position));
+                self.turn_encoder(&id, clicks as i32, cx);
+            }
+            return;
+        }
+        self.held_knob = Some((id.clone(), event.position));
+        self.turn_knob(&id, moved * 100. / TRAVEL, cx);
     }
     fn turn_knob(&mut self, id: &str, percent: f32, cx: &mut Context<Self>) {
         let position = self.knobs.get(id).unwrap_or(&components::KNOB_START);
@@ -251,6 +266,25 @@ impl Studio {
     fn set_knob(&mut self, id: &str, percent: f32) {
         self.knobs.insert(id.into(), percent);
         self.simulator.set_knob(id, percent.round() as u8);
+    }
+    fn kind(&self, id: &str) -> Option<PartKind> {
+        let part = self.layout.components.iter().find(|part| part.id == id)?;
+        Some(part.kind)
+    }
+    /// Turns an encoder by some clicks, clockwise if positive.
+    fn turn_encoder(&mut self, id: &str, clicks: i32, cx: &mut Context<Self>) {
+        let clockwise = clicks > 0;
+        for _ in 0..clicks.abs() {
+            self.operate(id, Action::Turn { clockwise }, cx);
+        }
+    }
+    fn operate(&mut self, id: &str, action: Action, cx: &mut Context<Self>) {
+        if let Err(error) = self.simulator.operate(id, action) {
+            self.serial.push(error.to_string());
+            // Say it once, not for every step of a drag.
+            self.held_knob = None;
+            cx.notify();
+        }
     }
     fn hold_button(&mut self, id: String, cx: &mut Context<Self>) {
         self.set_button(&id, true, cx);
@@ -267,7 +301,17 @@ impl Studio {
         self.set_button(id, !self.pressed.contains(id), cx);
     }
     fn set_button(&mut self, id: &str, pressed: bool, cx: &mut Context<Self>) {
-        match self.simulator.set_button(id, pressed) {
+        let done = if self.kind(id) == Some(PartKind::Encoder) {
+            let action = if pressed {
+                Action::Press
+            } else {
+                Action::Release
+            };
+            self.simulator.operate(id, action)
+        } else {
+            self.simulator.set_button(id, pressed)
+        };
+        match done {
             Ok(()) => {
                 if pressed {
                     self.pressed.insert(id.into());
@@ -283,10 +327,11 @@ impl Studio {
         let mut reading = self.sensors.get(id).copied().unwrap_or_default();
         reading.temperature += temperature;
         reading.humidity += humidity;
-        self.set_sensor(id, reading.clamped());
+        let kind = self.kind(id).unwrap_or(PartKind::Sht31);
+        self.set_sensor(id, reading.clamped(kind));
         cx.notify();
     }
-    fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) {
+    fn set_sensor(&mut self, id: &str, reading: crate::domain::reading::Reading) {
         match self.simulator.set_sensor(id, reading) {
             Ok(()) => {
                 self.sensors.insert(id.into(), reading);
@@ -302,7 +347,7 @@ impl Studio {
                     let turned = settings.knobs.get(&part.id).copied().map(f32::from);
                     self.set_knob(&part.id, turned.unwrap_or(components::KNOB_START));
                 }
-                PartKind::Sht31 => {
+                PartKind::Sht31 | PartKind::Dht22 => {
                     let reading = settings.sensors.get(&part.id).copied();
                     self.set_sensor(&part.id, reading.unwrap_or_default());
                 }
@@ -332,6 +377,11 @@ impl Studio {
             crate::domain::PartKind::Knob => "knob",
             crate::domain::PartKind::Ads1115 => "adc",
             crate::domain::PartKind::Tca9548a => "switch",
+            PartKind::Servo => "servo",
+            PartKind::Encoder => "encoder",
+            PartKind::Dht22 => "dht",
+            PartKind::Strip => "strip",
+            PartKind::IrReceiver => "remote",
             _ => "button",
         };
         let mut number = 1;
@@ -454,6 +504,7 @@ impl Studio {
             }
         };
         self.leds.clear();
+        self.shown.clear();
         self.clear_displays(cx);
         let rx = match self.simulator.start(&self.firmware, wiring) {
             Ok(rx) => rx,
@@ -499,6 +550,9 @@ impl Studio {
         if let Some((id, frame)) = event.display {
             self.show_frame(id, frame, cx);
         }
+        if let Some((id, shown)) = event.shown {
+            self.shown.insert(id, shown);
+        }
         if let Some((id, brightness)) = event.led {
             self.leds.insert(id, brightness);
         }
@@ -537,6 +591,7 @@ impl Studio {
         self.pressed.clear();
         self.held_button = None;
         self.leds.clear();
+        self.shown.clear();
         self.clear_displays(cx);
         self.status = "Stopped".into();
         cx.notify();

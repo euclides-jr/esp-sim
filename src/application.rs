@@ -1,4 +1,7 @@
-use crate::domain::Layout;
+use crate::domain::{
+    Layout,
+    module::{Action, Shown},
+};
 use std::{collections::HashMap, io};
 #[derive(Default)]
 pub struct SimulationEvent {
@@ -10,6 +13,8 @@ pub struct SimulationEvent {
     pub led: Option<(String, f32)>,
     pub serial: String,
     pub display: Option<(String, Vec<u8>)>,
+    /// What a part shows of its state.
+    pub shown: Option<(String, Shown)>,
 }
 impl SimulationEvent {
     pub fn started() -> Self {
@@ -49,9 +54,10 @@ pub trait Simulator {
         firmware: &std::path::Path,
         wiring: crate::domain::Wiring,
     ) -> io::Result<async_channel::Receiver<SimulationEvent>>;
-    fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) -> io::Result<()>;
+    fn set_sensor(&mut self, id: &str, reading: crate::domain::reading::Reading) -> io::Result<()>;
     /// Turns a knob to a position from 0 to 100 percent.
     fn set_knob(&mut self, id: &str, percent: u8);
+    fn operate(&mut self, id: &str, action: Action) -> io::Result<()>;
     /// Resets the chip but not the board, as a reset button does. False if nothing was
     /// reset because the simulation has to be started afresh instead.
     fn reset(&mut self) -> bool;
@@ -64,7 +70,7 @@ pub trait Simulator {
 pub struct Settings {
     /// Knob positions in percent.
     pub knobs: HashMap<String, u8>,
-    pub sensors: HashMap<String, crate::domain::sht31::Reading>,
+    pub sensors: HashMap<String, crate::domain::reading::Reading>,
 }
 pub struct Project {
     pub layout: Layout,

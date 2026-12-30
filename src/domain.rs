@@ -1,7 +1,9 @@
 #[path = "domain/light.rs"]
 pub mod light;
-#[path = "domain/sht31.rs"]
-pub mod sht31;
+#[path = "domain/module.rs"]
+pub mod module;
+#[path = "domain/reading.rs"]
+pub mod reading;
 #[path = "domain/ssd1306.rs"]
 pub mod ssd1306;
 #[path = "domain/st77xx.rs"]
@@ -23,8 +25,25 @@ pub enum PartKind {
     Knob,
     Ads1115,
     Tca9548a,
+    Servo,
+    Encoder,
+    Dht22,
+    Strip,
+    IrReceiver,
 }
 impl PartKind {
+    /// The signal pins of a part that needs nothing but power and these, and whether it
+    /// works without one.
+    fn signals(self) -> &'static [(&'static str, bool)] {
+        match self {
+            Self::Servo => &[("SIG", false)],
+            Self::Encoder => &[("CLK", false), ("DT", false), ("SW", true)],
+            Self::Dht22 => &[("DATA", false)],
+            Self::Strip => &[("DIN", false)],
+            Self::IrReceiver => &[("OUT", false)],
+            _ => &[],
+        }
+    }
     pub fn pins(self) -> &'static [&'static str] {
         match self {
             Self::Board => &[
@@ -37,6 +56,11 @@ impl PartKind {
             Self::Oled => &["SCL", "SDA", "VCC", "GND", "ADDR"],
             Self::Sht31 => &["SCL", "SDA", "VCC", "GND"],
             Self::Knob => &["GND", "SIG", "VCC"],
+            Self::Servo => &["GND", "VCC", "SIG"],
+            Self::Encoder => &["CLK", "DT", "SW", "VCC", "GND"],
+            Self::Dht22 => &["VCC", "DATA", "GND"],
+            Self::Strip => &["DIN", "VCC", "GND"],
+            Self::IrReceiver => &["OUT", "GND", "VCC"],
             Self::Tca9548a => &[
                 "VCC", "GND", "SCL", "SDA", "A0", "A1", "A2", "SD0", "SC0", "SD1", "SC1", "SD2",
                 "SC2", "SD3", "SC3", "SD4", "SC4", "SD5", "SC5", "SD6", "SC6", "SD7", "SC7",
@@ -265,6 +289,14 @@ pub struct AdcRoute {
     pub address: u8,
     pub inputs: [AnalogSource; 4],
 }
+/// A part that is wired by its signal pins alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleRoute {
+    pub id: String,
+    pub kind: PartKind,
+    /// The GPIO on each signal pin that is wired.
+    pub pins: Vec<(&'static str, u8)>,
+}
 #[derive(Clone, Default)]
 pub struct Wiring {
     pub lcds: Vec<SpiDisplayRoute>,
@@ -275,6 +307,7 @@ pub struct Wiring {
     pub knobs: Vec<KnobRoute>,
     pub adcs: Vec<AdcRoute>,
     pub switches: Vec<SwitchRoute>,
+    pub modules: Vec<ModuleRoute>,
 }
 impl Layout {
     /// The net each connection belongs to: wires joined at a pin share a number.
@@ -442,6 +475,29 @@ impl Layout {
                     }
                     None => {}
                 },
+                kind if !kind.signals().is_empty() && powered(&part.id) => {
+                    let mut pins = vec![];
+                    let mut complete = true;
+                    for (name, optional) in kind.signals() {
+                        match gpio(&part.id, name) {
+                            Some(pin) if pins.iter().any(|(_, other)| *other == pin) => {
+                                return Err(format!(
+                                    "{}: signals must use different GPIOs",
+                                    part.id
+                                ));
+                            }
+                            Some(pin) => pins.push((*name, pin)),
+                            None => complete &= optional,
+                        }
+                    }
+                    if complete {
+                        wiring.modules.push(ModuleRoute {
+                            id: part.id.clone(),
+                            kind,
+                            pins,
+                        });
+                    }
+                }
                 PartKind::Knob if powered(&part.id) => {
                     let pin = gpio(&part.id, "SIG");
                     if pin.is_some_and(|pin| pin > LAST_ADC_GPIO) {
@@ -917,6 +973,20 @@ mod tests {
         assert_eq!((lcd.rst, lcd.bl), (None, Some(0)));
         layout.connections.push(wire("RST", "GPIO21"));
         assert!(layout.wiring().is_err());
+    }
+    #[test]
+    fn modules_need_power_and_their_signals() {
+        let encoder = |wires: &[(&str, &str)]| {
+            powered_circuit(&[("e", PartKind::Encoder)], wires).map(|wiring| wiring.modules)
+        };
+        let (clk, dt) = (("e.CLK", "board.GPIO1"), ("e.DT", "board.GPIO2"));
+        assert!(encoder(&[clk]).unwrap().is_empty());
+        assert_eq!(
+            encoder(&[clk, dt]).unwrap()[0].pins,
+            [("CLK", 1), ("DT", 2)],
+            "the switch is optional"
+        );
+        assert!(encoder(&[clk, dt, ("e.SW", "board.GPIO1")]).is_err());
     }
     #[test]
     fn two_oleds_need_different_addresses() {

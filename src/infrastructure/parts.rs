@@ -1,13 +1,13 @@
-//! Parts that esp-emu runs itself: placed by a board file, and operated over its control
-//! channel while the firmware runs.
+//! Parts that esp-emu runs itself, placed by a board file.
+use super::controls::{self, Controls, Watched};
 use crate::{
     application::SimulationEvent,
-    domain::{AnalogSource, I2cBus, Wiring, sht31::Reading},
+    domain::{AnalogSource, I2cBus, PartKind, Wiring},
 };
 use std::{
     collections::{BTreeMap, HashMap},
-    io::{self, BufRead, BufReader, Write},
-    net::{SocketAddr, TcpStream},
+    io,
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -21,9 +21,6 @@ use std::{
 const FIRST_PART_NET: usize = 64;
 /// What an ADC input wired to 3V3 reads.
 const SUPPLY_MILLIVOLTS: f32 = 3300.;
-
-/// A value to give a part: its name, what to set, and to what.
-type Setting = (String, &'static str, f32);
 
 /// A board file that exists until esp-emu has read it.
 struct BoardFile(PathBuf);
@@ -104,12 +101,8 @@ pub(super) struct Parts {
     /// Component IDs may hold spaces, which commands cannot, so parts get their own names.
     names: HashMap<String, String>,
     /// Set once, when the simulation starts.
-    initial: Vec<Setting>,
-}
-/// Operates the parts of a running simulation, without waiting for it. Closes when dropped.
-pub(super) struct Controls {
-    names: HashMap<String, String>,
-    settings: mpsc::Sender<Setting>,
+    initial: Vec<controls::Command>,
+    watched: Vec<Watched>,
 }
 impl Parts {
     /// None if the circuit has no parts for esp-emu to run.
@@ -118,6 +111,7 @@ impl Parts {
             && wiring.sensors.is_empty()
             && wiring.adcs.is_empty()
             && wiring.switches.is_empty()
+            && wiring.modules.is_empty()
         {
             return Ok(None);
         }
@@ -165,7 +159,11 @@ impl Parts {
                 match source {
                     AnalogSource::Ground => {}
                     AnalogSource::Supply => {
-                        initial.push((name.clone(), setting, SUPPLY_MILLIVOLTS));
+                        initial.push(controls::Command::Set(
+                            name.clone(),
+                            setting,
+                            SUPPLY_MILLIVOLTS,
+                        ));
                     }
                     AnalogSource::Knob(id) => {
                         // A knob without power drives nothing, so it has no net.
@@ -184,6 +182,31 @@ impl Parts {
                     "addr": adc.address,
                 }),
             );
+        }
+        let mut watched = vec![];
+        for (index, route) in wiring.modules.iter().enumerate() {
+            let name = format!("module{index}");
+            let (module, shows) = match route.kind {
+                PartKind::Servo => ("sg90.wasm", true),
+                PartKind::Encoder => ("ky040.wasm", true),
+                PartKind::Strip => ("ws2812.wasm", true),
+                PartKind::Dht22 => ("dht22.wasm", false),
+                PartKind::IrReceiver => ("vs1838b.wasm", false),
+                kind => return Err(io::Error::other(format!("No module for {kind:?}"))),
+            };
+            let pins: BTreeMap<_, _> = route.pins.iter().copied().collect();
+            board.parts.insert(
+                name.clone(),
+                serde_json::json!({ "module": modules.join(module), "pins": pins }),
+            );
+            if shows {
+                watched.push(Watched {
+                    id: route.id.clone(),
+                    name: name.clone(),
+                    kind: route.kind,
+                });
+            }
+            names.insert(route.id.clone(), name);
         }
         // Last, when it is known which channels are in use.
         for (index, switch) in wiring.switches.iter().enumerate() {
@@ -211,6 +234,7 @@ impl Parts {
             file,
             names,
             initial,
+            watched,
         }))
     }
     pub(super) fn add_to(&self, command: &mut Command) {
@@ -226,17 +250,17 @@ impl Parts {
         address: mpsc::Receiver<SocketAddr>,
         events: async_channel::Sender<SimulationEvent>,
     ) -> Controls {
-        let (settings, waiting) = mpsc::channel();
-        for setting in self.initial {
-            let _ = settings.send(setting);
+        let (commands, waiting) = mpsc::channel();
+        for command in self.initial {
+            let _ = commands.send(command);
         }
-        let file = self.file;
+        let (file, watched) = (self.file, self.watched);
         thread::spawn(move || {
             // Without an address esp-emu has exited, which its log explains.
             let address = address.recv();
             drop(file);
             if let Ok(address) = address
-                && let Err(error) = send_settings(address, waiting, &events)
+                && let Err(error) = controls::serve(address, waiting, watched, &events)
             {
                 let _ = events.send_blocking(SimulationEvent::serial(format!(
                     "Lost control of the parts: {error}"
@@ -245,48 +269,7 @@ impl Parts {
         });
         Controls {
             names: self.names,
-            settings,
+            commands,
         }
     }
-}
-impl Controls {
-    pub(super) fn turn(&self, id: &str, percent: u8) {
-        self.set(id, "position", percent.into());
-    }
-    pub(super) fn sense(&self, id: &str, reading: Reading) {
-        self.set(id, "temperature", reading.temperature);
-        self.set(id, "humidity", reading.humidity);
-    }
-    fn set(&self, id: &str, setting: &'static str, value: f32) {
-        if let Some(name) = self.names.get(id) {
-            let _ = self.settings.send((name.clone(), setting, value));
-        }
-    }
-}
-fn send_settings(
-    address: SocketAddr,
-    waiting: mpsc::Receiver<Setting>,
-    events: &async_channel::Sender<SimulationEvent>,
-) -> io::Result<()> {
-    let mut channel = TcpStream::connect(address)?;
-    channel.set_nodelay(true)?;
-    let mut replies = BufReader::new(channel.try_clone()?);
-    while let Ok(first) = waiting.recv() {
-        // Only the latest value of each setting matters.
-        let latest: HashMap<_, _> = std::iter::once(first)
-            .chain(waiting.try_iter())
-            .map(|(name, setting, value)| ((name, setting), value))
-            .collect();
-        for ((name, setting), value) in latest {
-            channel.write_all(format!("part {name} input set:{setting}={value}\n").as_bytes())?;
-            let mut reply = String::new();
-            if replies.read_line(&mut reply)? == 0 {
-                return Ok(());
-            }
-            if reply.starts_with("err") {
-                let _ = events.send_blocking(SimulationEvent::serial(reply.trim().into()));
-            }
-        }
-    }
-    Ok(())
 }

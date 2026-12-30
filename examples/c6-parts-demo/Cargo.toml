@@ -1,0 +1,25 @@
+[package]
+edition = "2024"
+name = "c6-parts-demo"
+rust-version = "1.95"
+version = "0.1.0"
+
+[[bin]]
+name = "c6-parts-demo"
+path = "src/bin/main.rs"
+
+[dependencies]
+# The remote control and LED control drivers are still unstable.
+esp-hal = { version = "~1.2.2", features = ["esp32c6", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c6"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32c6", "uart", "critical-section"] }
+critical-section = "1.2.0"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"

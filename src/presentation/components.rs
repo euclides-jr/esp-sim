@@ -1,5 +1,8 @@
 use super::{Studio, part_shape};
-use crate::domain::{Component, PartKind};
+use crate::domain::{
+    Component, PartKind,
+    module::{Action, REMOTE_KEYS, Shown},
+};
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
 /// Convert an RGB888 controller frame to the BGRA texture GPUI expects.
@@ -104,10 +107,15 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                         .h(px(128. * z)),
                 )
         }
-        PartKind::Sht31 => {
+        PartKind::Sht31 | PartKind::Dht22 => {
+            let (color, name) = if part.kind == PartKind::Sht31 {
+                (0x22463d, "SHT31 · 0x44")
+            } else {
+                (0x39424d, "DHT22")
+            };
             let reading = studio.sensors.get(&part.id).copied().unwrap_or_default();
-            body(studio, part, 0x22463d, cx)
-                .child(caption("SHT31 · 0x44", 12., z))
+            body(studio, part, color, cx)
+                .child(caption(name, 12., z))
                 .child(caption(
                     format!(
                         "{:.1} °C · {:.0}% RH",
@@ -171,6 +179,133 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
             .child(caption("TCA9548A", 8., z))
             .child(note("I2C switch", 28., z))
             .child(chip((55., 330.), (40., 80.), z)),
+        PartKind::Servo => {
+            let angle = match studio.shown.get(&part.id) {
+                Some(Shown::Angle(angle)) => *angle,
+                _ => None,
+            };
+            let text = angle.map_or("Not driven yet".into(), |angle| format!("{angle:.0}°"));
+            body(studio, part, 0x252a32, cx)
+                .child(caption("Servo SG90", 6., z))
+                .child(
+                    horn(angle.unwrap_or(90.))
+                        .absolute()
+                        .left(px(35. * z))
+                        .top(px(30. * z))
+                        .size(px(80. * z)),
+                )
+                .child(note(text, 114., z))
+        }
+        PartKind::Encoder => {
+            let clicks = match studio.shown.get(&part.id) {
+                Some(Shown::Clicks(clicks)) => *clicks,
+                _ => 0,
+            };
+            let pressed = studio.pressed.contains(&part.id);
+            let (turned, scrolled) = (part.id.clone(), part.id.clone());
+            let (held, latched) = (part.id.clone(), part.id.clone());
+            body(studio, part, 0x252a32, cx)
+                .child(caption("Encoder", 6., z))
+                .child(
+                    // 20 clicks a turn; the pointer starts at the top.
+                    knob(0.5 + clicks as f32 * 18. / 270.)
+                        .id(SharedString::from(format!("control-{}", part.id)))
+                        .absolute()
+                        .left(px(24. * z))
+                        .top(px(34. * z))
+                        .size(px(68. * z))
+                        .cursor(gpui::CursorStyle::ResizeUpDown)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                v.hold_knob(turned.clone(), e.position);
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(
+                            move |v, e: &gpui::ScrollWheelEvent, _, cx| {
+                                cx.stop_propagation();
+                                let clicks = match e.delta {
+                                    gpui::ScrollDelta::Lines(lines) => lines.y.signum(),
+                                    gpui::ScrollDelta::Pixels(pixels) => {
+                                        (f32::from(pixels.y) / 12.).round()
+                                    }
+                                };
+                                v.turn_encoder(&scrolled, clicks as i32, cx);
+                            },
+                        )),
+                )
+                .child(
+                    key("Push", pressed, z)
+                        .id(SharedString::from(format!("push-{}", part.id)))
+                        .absolute()
+                        .left(px(112. * z))
+                        .top(px(54. * z))
+                        .w(px(64. * z))
+                        .h(px(28. * z))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.hold_button(held.clone(), cx)
+                            }),
+                        )
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |v, _, _, cx| v.latch_button(&latched, cx)),
+                        ),
+                )
+                .child(note(format!("{clicks} clicks"), 112., z))
+        }
+        PartKind::Strip => {
+            let pixels = match studio.shown.get(&part.id) {
+                Some(Shown::Pixels(pixels)) if !pixels.is_empty() => pixels.clone(),
+                _ => vec![[0; 3]; 8],
+            };
+            let text = format!("WS2812 · {} LEDs", pixels.len());
+            body(studio, part, 0x252a32, cx)
+                .child(caption(text, 6., z))
+                .child(
+                    strip(pixels)
+                        .absolute()
+                        .left(px(14. * z))
+                        .top(px(32. * z))
+                        .w(px(272. * z))
+                        .h(px(44. * z)),
+                )
+        }
+        PartKind::IrReceiver => body(studio, part, 0x2b2530, cx)
+            .child(caption("Remote + VS1838B", 6., z))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(34. * z))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4. * z))
+                    // Pressing a key must not drag the part.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(REMOTE_KEYS.iter().map(|row| {
+                        div()
+                            .flex()
+                            .gap(px(4. * z))
+                            .children(row.iter().map(|slot| {
+                                let size = |d: Div| d.w(px(36. * z)).h(px(26. * z));
+                                let Some((name, text)) = slot else {
+                                    return size(div()).into_any_element();
+                                };
+                                let (id, name) = (part.id.clone(), *name);
+                                size(key(text, false, z))
+                                    .id(SharedString::from(format!("{id}-{name}")))
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.operate(&id, Action::Key(name), cx)
+                                    }))
+                                    .into_any_element()
+                            }))
+                    })),
+            ),
         PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
             .child(
                 div()
@@ -293,6 +428,73 @@ fn knob(turned: f32) -> Div {
         .border_2()
         .border_color(rgb(0x7b889b))
         .child(pointer.size_full())
+}
+/// A servo seen from above. Its horn sweeps half a turn, from left to right.
+fn horn(degrees: f32) -> Div {
+    let arm = gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let angle = (degrees - 90.).to_radians();
+            let length = bounds.size.width * 0.46;
+            let mut pen = gpui::PathBuilder::stroke(bounds.size.width * 0.13);
+            pen.move_to(bounds.center());
+            pen.line_to(bounds.center() + gpui::point(length * angle.sin(), -length * angle.cos()));
+            if let Ok(line) = pen.build() {
+                window.paint_path(line, rgb(0xf4f6f8));
+            }
+        },
+    );
+    div()
+        .rounded_full()
+        .bg(rgb(0x2f5f9e))
+        .child(arm.size_full())
+}
+/// A button with a label.
+fn key(text: &'static str, pressed: bool, z: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5. * z))
+        .bg(rgb(if pressed { 0x69a9ef } else { 0x434a57 }))
+        .text_size(px(12. * z))
+        .text_color(rgb(TEXT))
+        .cursor_pointer()
+        .child(text)
+}
+/// Pixels in as few rows as fit, as large as they fit.
+fn strip(pixels: Vec<[u8; 3]>) -> gpui::Canvas<()> {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let count = pixels.len();
+            let pitch = |rows: usize| {
+                let across = count.div_ceil(rows) as f32;
+                (width / across).min(height / rows as f32)
+            };
+            let rows = (1..=count).max_by(|a, b| pitch(*a).total_cmp(&pitch(*b)));
+            let rows = rows.unwrap_or(1);
+            let (columns, pitch) = (count.div_ceil(rows), pitch(rows));
+            for (index, [red, green, blue]) in pixels.iter().enumerate() {
+                let (row, column) = (index / columns, index % columns);
+                let left = (width - pitch * columns as f32) / 2.;
+                let at = gpui::point(
+                    px(left + pitch * (column as f32 + 0.1)),
+                    px(pitch * (row as f32 + 0.1)),
+                );
+                let size = px(pitch * 0.8);
+                // An LED at a tenth of its power looks far brighter than a tenth.
+                let bright = |light: u8| ((f32::from(light) / 255.).powf(1. / 2.2) * 255.) as u8;
+                let color = u32::from_be_bytes([0, bright(*red), bright(*green), bright(*blue)]);
+                let light = gpui::Bounds::new(bounds.origin + at, gpui::size(size, size));
+                window.paint_quad(
+                    gpui::fill(light, rgb(if color == 0 { 0x11161d } else { color }))
+                        .corner_radii(size / 5.),
+                );
+            }
+        },
+    )
 }
 fn oled_glass(frame: Vec<u8>) -> gpui::Canvas<()> {
     gpui::canvas(

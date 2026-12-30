@@ -125,6 +125,8 @@ The knob is Espressif's own `potentiometer.wasm` (`assets/parts`). `src/infrastr
 
 The ADS1115 (`ads1115.wasm`) shows how such parts are wired to one another. The domain says what each ADC input measures (`AnalogSource`), and `parts.rs` turns a shared wire into a board-file `net` wire: on the knob's GPIO if it has one, otherwise on a number from 64. Only parts esp-emu runs can share these nets, not parts on the co-simulation socket. `cargo run --bin adc_probe` checks this with `examples/c6-adc-demo`.
 
+Parts that need only their signal pins (servo, encoder, DHT22, LED strip, infrared receiver) share one path: `PartKind::signals` lists the pins, `Wiring::modules` carries them, and `parts.rs` picks the module. `Simulator::operate` passes on what the user does (`Action`), and `controls.rs` asks for the state of those that show something (`Shown`) 30 times a second. `cargo run --bin parts_probe` checks all five with `examples/c6-parts-demo`.
+
 Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
 
 The next parts to add this way are listed under [Remaining steps](#remaining-steps).
@@ -173,9 +175,8 @@ The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and nev
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
 1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 plugged in. Compare LCD colors and orientation first.
-2. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
-3. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-4. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+2. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+3. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
@@ -186,7 +187,9 @@ Smaller known gaps:
 - The SHT31 has no ADDR pin, so it is always at 0x44. OLEDs and further switches do not work behind an I2C switch.
 - Knob positions, sensor readings, and 3V3 on an ADS1115 input reach the parts just after the start, so firmware that reads at once can see a default value first.
 - An ADS1115 input cannot measure a GPIO output, a button, or a resistor divider.
-- PWM brightness is tested with LEDC only, not MCPWM.
+- PWM brightness of an LED is tested with LEDC only, not MCPWM.
+- esp-hal 1.2.2 runs LEDC on the C6 at twice the asked frequency (it calculates with 40 MHz, the register selects 80 MHz). The servo example uses MCPWM instead.
+- Servos and LED strips are drawn at 3V3 because the board has no 5 V pin. The servo turns at once, the strip has no DOUT, and holding a key of the remote does not repeat it.
 - `examples/c6-gpio-demo` has one existing clippy warning (`chunks_exact`).
 
 ## Next development phase

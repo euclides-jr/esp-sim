@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     backend.set_sensor(
         "sensor",
-        domain::sht31::Reading {
+        domain::reading::Reading {
             temperature: 30.,
             humidity: 60.,
         },

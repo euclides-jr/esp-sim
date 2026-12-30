@@ -169,3 +169,31 @@ probes can run at once.
 
 Artwork attribution and licenses are included in `assets/wokwi` and
 `assets/seeed`, and those of the bundled esp-emu parts in `assets/parts`. See PLAN.md for progress and AGENTS.md for development guidance.
+
+## Servo, encoder, DHT22, LED strip, and infrared remote
+
+These need power (VCC→3V3, GND→GND) and their signal pins, each on a GPIO of its own:
+
+| Part | Signals | On the canvas |
+| --- | --- | --- |
+| Servo SG90 | SIG | The horn turns: a 1 ms pulse is 0°, 2 ms is 180° |
+| Rotary encoder KY-040 | CLK, DT, SW (optional) | Drag or scroll the knob, hold Push |
+| DHT22 | DATA | T and RH buttons set the air; saved with the project |
+| WS2812 strip | DIN | Shows as many pixels as the firmware sends |
+| VS1838B with remote | OUT | Click a key to send its NEC code |
+
+They are drawn at 3V3 because the board here has no 5 V pin. On hardware, power a servo
+and a strip from 5 V instead.
+
+`examples/c6-parts-demo` uses all five. The encoder turns the servo by 10° a click and Push
+centers it; the digits on the remote light that many LEDs; the DHT22 is read every two
+seconds:
+
+```sh
+cd examples/c6-parts-demo
+cargo build --release --locked
+espflash save-image --chip esp32c6 --merge target/riscv32imac-unknown-none-elf/release/c6-parts-demo target/c6-parts-demo.bin
+```
+
+Then open its `circuit.json` in ESP Studio and press F5. The end-to-end check is
+`cargo run --bin parts_probe`.

@@ -1,6 +1,6 @@
 use crate::{
     application::{LayoutStore, Project, Settings},
-    domain::{Component, Connection, Layout, PartKind, PinRef, sht31::Reading},
+    domain::{Component, Connection, Layout, PartKind, PinRef, reading::Reading},
 };
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
@@ -75,6 +75,11 @@ fn kind_name(kind: PartKind) -> &'static str {
         PartKind::Knob => "knob",
         PartKind::Ads1115 => "ads1115",
         PartKind::Tca9548a => "tca9548a",
+        PartKind::Servo => "sg90",
+        PartKind::Encoder => "ky040",
+        PartKind::Dht22 => "dht22",
+        PartKind::Strip => "ws2812",
+        PartKind::IrReceiver => "vs1838b",
     }
 }
 fn parse_kind(name: &str) -> io::Result<PartKind> {
@@ -89,6 +94,11 @@ fn parse_kind(name: &str) -> io::Result<PartKind> {
         "knob" => Ok(PartKind::Knob),
         "ads1115" => Ok(PartKind::Ads1115),
         "tca9548a" => Ok(PartKind::Tca9548a),
+        "sg90" => Ok(PartKind::Servo),
+        "ky040" => Ok(PartKind::Encoder),
+        "dht22" => Ok(PartKind::Dht22),
+        "ws2812" => Ok(PartKind::Strip),
+        "vs1838b" => Ok(PartKind::IrReceiver),
         _ => Err(io::Error::other(format!("Unknown component kind {name}"))),
     }
 }
@@ -147,7 +157,8 @@ impl LayoutStore for JsonLayoutStore {
                     temperature: reading.temperature,
                     humidity: reading.humidity,
                 };
-                settings.sensors.insert(part.id.clone(), reading.clamped());
+                let reading = reading.clamped(parse_kind(&part.kind)?);
+                settings.sensors.insert(part.id.clone(), reading);
             }
         }
         let layout = match doc.version {

@@ -15,6 +15,11 @@ pub(super) fn size(kind: PartKind) -> (f32, f32) {
         PartKind::Knob => (130., 150.),
         PartKind::Ads1115 => (190., 230.),
         PartKind::Tca9548a => (150., 450.),
+        PartKind::Servo => (150., 170.),
+        PartKind::Encoder => (200., 170.),
+        PartKind::Dht22 => (240., 190.),
+        PartKind::Strip => (300., 120.),
+        PartKind::IrReceiver => (150., 300.),
     }
 }
 pub(super) fn bounds(part: &Component) -> Rect {
@@ -59,6 +64,11 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
         PartKind::Tca9548a if index < 7. => (Side::Left, 70. + 32. * index),
         PartKind::Tca9548a => (Side::Right, 64. + 24. * (index - 7.)),
         PartKind::WaveshareLcd35F => (Side::Left, 50. + 50. * index),
+        // Evenly along the bottom.
+        _ => {
+            let middle = (part.kind.pins().len() as f32 - 1.) / 2.;
+            (Side::Bottom, w / 2. + (index - middle) * 40.)
+        }
     };
     let (x, y) = part.position;
     let at = match side {

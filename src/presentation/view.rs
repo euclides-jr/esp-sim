@@ -1,7 +1,45 @@
 use super::{wire_router::Side, *};
+use crate::domain::PartKind;
 use gpui::{IntoElement, Render, SharedString, Window, div, px, rgb};
 pub(super) fn label(t: impl Into<SharedString>, c: u32) -> impl IntoElement {
     div().text_sm().text_color(rgb(c)).child(t.into())
+}
+const CATALOG: [(&str, PartKind); 14] = [
+    ("Add LED", PartKind::Led),
+    ("Add resistor", PartKind::Resistor),
+    ("Add button", PartKind::Button),
+    ("Add knob", PartKind::Knob),
+    ("Add encoder", PartKind::Encoder),
+    ("Add IR remote", PartKind::IrReceiver),
+    ("Add SHT31", PartKind::Sht31),
+    ("Add DHT22", PartKind::Dht22),
+    ("Add servo", PartKind::Servo),
+    ("Add LED strip", PartKind::Strip),
+    ("Add OLED", PartKind::Oled),
+    ("Add 3.5 LCD (F)", PartKind::WaveshareLcd35F),
+    ("Add ADS1115", PartKind::Ads1115),
+    ("Add I2C switch", PartKind::Tca9548a),
+];
+fn describe(kind: PartKind) -> &'static str {
+    match kind {
+        PartKind::Board => "XIAO ESP32C6 · esp-hal firmware",
+        PartKind::Led => "Red LED · A / C",
+        PartKind::Button => "Push button · A / B · hold to press, right-click to latch",
+        PartKind::Resistor => "220 Ω · series connectivity only; no analog current model",
+        PartKind::WaveshareLcd35F => "320×480 ST7796S over SPI · touch not simulated",
+        PartKind::Knob => {
+            "Potentiometer · drag or scroll to turn · SIG needs an ADC pin or an ADS1115 input"
+        }
+        PartKind::Ads1115 => "ADC · ADDR open or GND 0x48, VCC 0x49, SDA 0x4A, SCL 0x4B",
+        PartKind::Oled => "128×64 over I2C · ADDR open or GND 0x3C, VCC 0x3D",
+        PartKind::Sht31 => "Temperature and humidity sensor · address 0x44",
+        PartKind::Tca9548a => "Eight I2C channels · 0x70, plus 1, 2 and 4 for A0, A1 and A2 at VCC",
+        PartKind::Servo => "Turns to 0–180° for pulses of 1–2 ms",
+        PartKind::Encoder => "KY-040 · drag or scroll to turn, 20 clicks a turn · SW is optional",
+        PartKind::Dht22 => "Temperature and humidity sensor on one wire",
+        PartKind::Strip => "WS2812 LEDs on one wire · as many as the firmware sends, up to 256",
+        PartKind::IrReceiver => "Click a key to send its NEC code to the receiver",
+    }
 }
 pub(super) fn btn(
     t: &'static str,
@@ -108,60 +146,9 @@ impl Render for Studio {
                             .p_3()
                             .child("COMPONENTS")
                             .child(label("ESP32-C6", 0xcbd0d9))
-                            .child(btn(
-                                "Add SHT31",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Sht31, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add 3.5 LCD (F)",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::WaveshareLcd35F, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add OLED",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Oled, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add resistor",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Resistor, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add LED",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Led, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add knob",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Knob, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add ADS1115",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Ads1115, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add I2C switch",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Tca9548a, c),
-                                cx,
-                            ))
-                            .child(btn(
-                                "Add button",
-                                0x343943,
-                                |v, c| v.add_part(crate::domain::PartKind::Button, c),
-                                cx,
-                            )),
+                            .children(CATALOG.map(|(name, kind)| {
+                                btn(name, 0x343943, move |v, c| v.add_part(kind, c), cx)
+                            })),
                     )
                     .child(
                         div()
@@ -258,55 +245,7 @@ impl Render for Studio {
                             .child(btn("Save · Ctrl+S", 0x343943, |v, c| v.save_layout(c), cx))
                             .child(btn("Open · Ctrl+O", 0x343943, |v, c| v.open_layout(c), cx))
                             .child(label(
-                                if self.layout.components.iter().any(|p| {
-                                    p.id == self.selected && p.kind == crate::domain::PartKind::Led
-                                }) {
-                                    "Red LED · A / C"
-                                } else if self.layout.components.iter().any(|p| {
-                                    p.id == self.selected
-                                        && p.kind == crate::domain::PartKind::Button
-                                }) {
-                                    "Push button · A / B · hold to press, right-click to latch"
-                                } else {
-                                    if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Resistor
-                                    }) {
-                                        "220 Ω · series connectivity only; no analog current model"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::WaveshareLcd35F
-                                    }) {
-                                        "320×480 ST7796S over SPI · touch not simulated"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Knob
-                                    }) {
-                                        "Potentiometer · drag or scroll to turn · SIG needs an ADC pin or an ADS1115 input"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Ads1115
-                                    }) {
-                                        "ADC · ADDR open or GND 0x48, VCC 0x49, SDA 0x4A, SCL 0x4B"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Oled
-                                    }) {
-                                        "128×64 over I2C · ADDR open or GND 0x3C, VCC 0x3D"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Sht31
-                                    }) {
-                                        "Temperature and humidity sensor · address 0x44"
-                                    } else if self.layout.components.iter().any(|p| {
-                                        p.id == self.selected
-                                            && p.kind == crate::domain::PartKind::Tca9548a
-                                    }) {
-                                        "Eight I2C channels · 0x70, plus 1, 2 and 4 for A0, A1 and A2 at VCC"
-                                    } else {
-                                        "XIAO ESP32C6 · esp-hal firmware"
-                                    }
-                                },
+                                describe(self.kind(&self.selected).unwrap_or(PartKind::Board)),
                                 0xd5d9df,
                             ))
                             .child(label(format!("Zoom: {:.0}%", z * 100.), 0x9ba3b1))

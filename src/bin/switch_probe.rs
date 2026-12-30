@@ -8,7 +8,7 @@ mod domain;
 #[path = "../infrastructure/mod.rs"]
 mod infrastructure;
 use application::{LayoutStore, SimulationEvent, Simulator};
-use domain::{AdcRoute, I2cBus, sht31::Reading};
+use domain::{AdcRoute, I2cBus, reading::Reading};
 use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

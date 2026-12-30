@@ -1,0 +1,227 @@
+//! Operates the parts that esp-emu runs, over its control channel: one command a line, one
+//! reply a line.
+use crate::{
+    application::SimulationEvent,
+    domain::{
+        PartKind,
+        module::{Action, Shown},
+        reading::Reading,
+    },
+};
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Write},
+    net::{SocketAddr, TcpStream},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+/// How often to look at what parts show.
+const POLL_INTERVAL: Duration = Duration::from_millis(33);
+
+pub(super) enum Command {
+    /// A value to give a part: its name, what to set, and to what.
+    Set(String, &'static str, f32),
+    /// An interaction, by its name in the part.
+    Input(String, &'static str),
+}
+/// A part whose state is shown.
+pub(super) struct Watched {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) kind: PartKind,
+}
+/// Operates the parts of a running simulation, without waiting for it. Closes when dropped.
+pub(super) struct Controls {
+    /// The name esp-emu knows each component by.
+    pub(super) names: HashMap<String, String>,
+    pub(super) commands: mpsc::Sender<Command>,
+}
+impl Controls {
+    pub(super) fn turn(&self, id: &str, percent: u8) {
+        self.set(id, "position", percent.into());
+    }
+    pub(super) fn sense(&self, id: &str, reading: Reading) {
+        self.set(id, "temperature", reading.temperature);
+        self.set(id, "humidity", reading.humidity);
+    }
+    fn set(&self, id: &str, setting: &'static str, value: f32) {
+        if let Some(name) = self.names.get(id) {
+            let _ = self
+                .commands
+                .send(Command::Set(name.clone(), setting, value));
+        }
+    }
+    /// False if the circuit has no such part.
+    pub(super) fn operate(&self, id: &str, action: Action) -> bool {
+        let input = match action {
+            Action::Turn { clockwise: true } => "cw",
+            Action::Turn { clockwise: false } => "ccw",
+            Action::Press => "press",
+            Action::Release => "release",
+            Action::Key(key) => key,
+        };
+        self.names.get(id).is_some_and(|name| {
+            let command = Command::Input(name.clone(), input);
+            self.commands.send(command).is_ok()
+        })
+    }
+}
+
+/// Carries out commands and reports what parts show, until esp-emu or the user is done.
+pub(super) fn serve(
+    address: SocketAddr,
+    commands: mpsc::Receiver<Command>,
+    watched: Vec<Watched>,
+    events: &async_channel::Sender<SimulationEvent>,
+) -> io::Result<()> {
+    let mut channel = Channel::connect(address)?;
+    let mut shown: Vec<Option<Shown>> = vec![None; watched.len()];
+    let mut next_look = Instant::now();
+    loop {
+        let wait = if watched.is_empty() {
+            Duration::MAX
+        } else {
+            next_look.saturating_duration_since(Instant::now())
+        };
+        match commands.recv_timeout(wait) {
+            Ok(first) => {
+                for line in lines(std::iter::once(first).chain(commands.try_iter())) {
+                    let Some(reply) = channel.ask(&line)? else {
+                        return Ok(());
+                    };
+                    if reply.starts_with("err") {
+                        let _ = events.send_blocking(SimulationEvent::serial(reply));
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() < next_look {
+            continue;
+        }
+        next_look = Instant::now() + POLL_INTERVAL;
+        for (part, last) in watched.iter().zip(&mut shown) {
+            let Some(reply) = channel.ask(&format!("part {} state", part.name))? else {
+                return Ok(());
+            };
+            let now = parse_state(part.kind, &reply);
+            if now.is_some() && now != *last {
+                last.clone_from(&now);
+                let event = SimulationEvent {
+                    shown: now.map(|shown| (part.id.clone(), shown)),
+                    ..Default::default()
+                };
+                if events.send_blocking(event).is_err() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+/// The commands as text. Only the latest value of each setting matters, but every
+/// interaction does, in order.
+fn lines(commands: impl Iterator<Item = Command>) -> Vec<String> {
+    let mut latest = HashMap::new();
+    let mut inputs = vec![];
+    for command in commands {
+        match command {
+            Command::Set(name, setting, value) => {
+                latest.insert((name, setting), value);
+            }
+            Command::Input(name, input) => inputs.push(format!("part {name} input {input}")),
+        }
+    }
+    latest
+        .into_iter()
+        .map(|((name, setting), value)| format!("part {name} input set:{setting}={value}"))
+        .chain(inputs)
+        .collect()
+}
+/// Reads a reply such as `ok angle=90.0 driven=true pulse_us=1500`.
+fn parse_state(kind: PartKind, reply: &str) -> Option<Shown> {
+    let fields: HashMap<_, _> = reply
+        .strip_prefix("ok")?
+        .split_whitespace()
+        .filter_map(|field| field.split_once('='))
+        .collect();
+    match kind {
+        PartKind::Servo => Some(Shown::Angle(
+            fields.get("angle").and_then(|angle| angle.parse().ok()),
+        )),
+        PartKind::Encoder => Some(Shown::Clicks(fields.get("position")?.parse().ok()?)),
+        PartKind::Strip => {
+            let count = fields.get("pixels")?.parse().ok()?;
+            let pixel = |index: usize| {
+                let color = fields.get(index.to_string().as_str())?.strip_prefix('#')?;
+                let [_, red, green, blue] = u32::from_str_radix(color, 16).ok()?.to_be_bytes();
+                Some([red, green, blue])
+            };
+            (0..count)
+                .map(pixel)
+                .collect::<Option<_>>()
+                .map(Shown::Pixels)
+        }
+        _ => None,
+    }
+}
+struct Channel {
+    stream: TcpStream,
+    replies: BufReader<TcpStream>,
+}
+impl Channel {
+    fn connect(address: SocketAddr) -> io::Result<Self> {
+        let stream = TcpStream::connect(address)?;
+        stream.set_nodelay(true)?;
+        let replies = BufReader::new(stream.try_clone()?);
+        Ok(Self { stream, replies })
+    }
+    /// The reply, or None if esp-emu is gone.
+    fn ask(&mut self, line: &str) -> io::Result<Option<String>> {
+        self.stream.write_all(format!("{line}\n").as_bytes())?;
+        let mut reply = String::new();
+        let length = self.replies.read_line(&mut reply)?;
+        Ok((length > 0).then(|| reply.trim().into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_parts_show() {
+        let state = |kind, reply| parse_state(kind, reply);
+        assert_eq!(
+            state(PartKind::Servo, "ok angle=90.5 driven=true pulse_us=1505"),
+            Some(Shown::Angle(Some(90.5)))
+        );
+        assert_eq!(
+            state(PartKind::Servo, "ok driven=false pulse_us=0"),
+            Some(Shown::Angle(None))
+        );
+        assert_eq!(
+            state(PartKind::Encoder, "ok position=-3 pressed=false"),
+            Some(Shown::Clicks(-3))
+        );
+        assert_eq!(
+            state(PartKind::Strip, "ok 0=#ff8000 1=#000001 frames=2 pixels=2"),
+            Some(Shown::Pixels(vec![[255, 128, 0], [0, 0, 1]]))
+        );
+        assert_eq!(state(PartKind::Servo, "err: no such part"), None);
+    }
+    #[test]
+    fn settings_are_merged_and_interactions_are_not() {
+        let set = |value| Command::Set("knob0".into(), "position", value);
+        let click = || Command::Input("module0".into(), "cw");
+        assert_eq!(
+            lines([set(1.), click(), set(2.5), click()].into_iter()),
+            [
+                "part knob0 input set:position=2.5",
+                "part module0 input cw",
+                "part module0 input cw"
+            ]
+        );
+    }
+}

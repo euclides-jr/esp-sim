@@ -1,8 +1,4 @@
-use super::{
-    lcd,
-    parts::{Controls, Parts},
-    protocol::*,
-};
+use super::{controls::Controls, lcd, parts::Parts, protocol::*};
 use crate::application::{SimulationEvent, Simulator};
 use std::{
     io::{self, BufRead},
@@ -185,7 +181,7 @@ fn join(
 
 #[derive(Default)]
 pub struct EspEmulator {
-    sensor_readings: std::collections::HashMap<String, crate::domain::sht31::Reading>,
+    sensor_readings: std::collections::HashMap<String, crate::domain::reading::Reading>,
     button_pins: std::collections::HashMap<String, u8>,
     pressed_buttons: std::collections::HashSet<String>,
     gpio: Arc<Mutex<Option<TcpStream>>>,
@@ -359,7 +355,7 @@ impl Simulator for EspEmulator {
         });
         Ok(rx)
     }
-    fn set_sensor(&mut self, id: &str, reading: crate::domain::sht31::Reading) -> io::Result<()> {
+    fn set_sensor(&mut self, id: &str, reading: crate::domain::reading::Reading) -> io::Result<()> {
         if !reading.temperature.is_finite() || !reading.humidity.is_finite() {
             return Err(io::Error::other("Invalid sensor reading"));
         }
@@ -374,6 +370,15 @@ impl Simulator for EspEmulator {
         self.knob_positions.insert(id.into(), percent);
         if let Some(controls) = &self.controls {
             controls.turn(id, percent);
+        }
+    }
+    fn operate(&mut self, id: &str, action: crate::domain::module::Action) -> io::Result<()> {
+        match &self.controls {
+            Some(controls) if controls.operate(id, action) => Ok(()),
+            Some(_) => Err(io::Error::other(format!("{id} is not fully wired"))),
+            None => Err(io::Error::other(format!(
+                "Start simulation before using {id}"
+            ))),
         }
     }
     fn is_running(&self) -> bool {
