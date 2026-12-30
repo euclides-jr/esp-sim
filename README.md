@@ -261,10 +261,19 @@ Select the board on the canvas to put another one in its place:
 | XIAO ESP32S3 | ESP32-S3 | GPIO1–GPIO9 |
 | ESP32-P4 Function EV Board | ESP32-P4 | GPIO20–GPIO23, GPIO53, GPIO54 |
 | ESP32-S31-Function-CoreBoard-1 | ESP32-S31 | GPIO42–GPIO49 |
+| DFRobot DFR1154 | ESP32-S3 | GPIO1–GPIO9, GPIO14–GPIO18 |
 
 Wires move to the matching pins: the same place on the header between the two XIAO boards,
 the same GPIO otherwise. Wires without a matching pin are removed, and undo brings them
 back. Firmware has to be built for the chip, so select one with the Firmware button.
+
+The DFR1154 has its CAM connector on the right, for use as GPIO without the camera, and
+Gravity (3V3, GND, TX, RX), BOOT, LED, and the amplifier's BCLK, LRC, and DIN on the left.
+These have no part of their own: wire a button from BOOT to GND, an LED to LED, or a
+MAX98357A to the last three. The camera, microphone, SD card, infrared light, and light
+sensor are not simulated. The log shows its USB port, as on hardware, so
+anything firmware prints to UART0 is missing. 3V3 stands in for the separate 5 V supply
+a real LCD (F) needs.
 
 `examples/chips-demo` blinks an LED, reads a button, and reads an SHT31 on the last three.
 The ESP32-S3 needs Espressif's Rust toolchain (`espup install`); the others use stable Rust:

@@ -7,17 +7,19 @@ pub enum Board {
     XiaoEsp32S3,
     Esp32P4FunctionEv,
     Esp32S31FunctionCore,
+    Dfr1154,
 }
 /// The XIAO header, by the labels printed on it.
 const XIAO_LABELS: [&str; 13] = [
     "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "GND", "3V3",
 ];
 impl Board {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::XiaoEsp32C6,
         Self::XiaoEsp32S3,
         Self::Esp32P4FunctionEv,
         Self::Esp32S31FunctionCore,
+        Self::Dfr1154,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -25,12 +27,13 @@ impl Board {
             Self::XiaoEsp32S3 => "XIAO ESP32S3",
             Self::Esp32P4FunctionEv => "ESP32-P4 Function EV",
             Self::Esp32S31FunctionCore => "ESP32-S31 CoreBoard-1",
+            Self::Dfr1154 => "DFRobot DFR1154",
         }
     }
     pub fn chip(self) -> &'static str {
         match self {
             Self::XiaoEsp32C6 => "ESP32-C6",
-            Self::XiaoEsp32S3 => "ESP32-S3",
+            Self::XiaoEsp32S3 | Self::Dfr1154 => "ESP32-S3",
             Self::Esp32P4FunctionEv => "ESP32-P4",
             Self::Esp32S31FunctionCore => "ESP32-S31",
         }
@@ -67,6 +70,15 @@ impl Board {
                 "GPIO59", "GPIO60", "GND", "GPIO3", "GPIO1", "GPIO48", "GPIO46", "GPIO44",
                 "GPIO42", "GPIO38", "GPIO36", "GPIO20", "GPIO22", "GPIO24", "GPIO4",
             ],
+            // The Gravity connector, whose + is an output since V1.1 of the board, the BOOT
+            // button, the LED, and the amplifier, then the CAM connector in its own order.
+            // https://wiki.dfrobot.com/dfr1154/ and P2 in the schematic linked there.
+            Self::Dfr1154 => &[
+                "3V3", "GND", "GPIO43", "GPIO44", "GPIO0", "GPIO3", "GPIO45", "GPIO46",
+                "GPIO42", // The right side.
+                "GPIO8", "GPIO9", "GPIO1", "GPIO2", "GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO15",
+                "GPIO14", "GPIO16", "GPIO17", "GPIO18", "GPIO21",
+            ],
         }
     }
     /// The XIAO boards share an outline and header.
@@ -79,10 +91,31 @@ impl Board {
             Self::XiaoEsp32C6 | Self::XiaoEsp32S3 => 7,
             Self::Esp32P4FunctionEv => 14,
             Self::Esp32S31FunctionCore => 16,
+            Self::Dfr1154 => 9,
         }
+    }
+    /// How many pins the longer side has.
+    pub fn rows(self) -> usize {
+        self.left_pins().max(self.pins().len() - self.left_pins())
+    }
+    /// Whether its USB connector is the chip's own serial port instead of UART0.
+    pub fn logs_over_usb(self) -> bool {
+        self == Self::Dfr1154
     }
     /// What the board has printed next to a pin, if that is not its GPIO.
     pub fn label(self, pin: &str) -> Option<&'static str> {
+        if self == Self::Dfr1154 {
+            return match pin {
+                "GPIO43" => Some("TX"),
+                "GPIO44" => Some("RX"),
+                "GPIO0" => Some("BOOT"),
+                "GPIO3" => Some("LED"),
+                "GPIO45" => Some("BCLK"),
+                "GPIO46" => Some("LRC"),
+                "GPIO42" => Some("DIN"),
+                _ => None,
+            };
+        }
         if !self.is_xiao() {
             return None;
         }
@@ -93,7 +126,7 @@ impl Board {
     pub fn has_adc(self, gpio: u8) -> bool {
         match self {
             Self::XiaoEsp32C6 => gpio <= 6,
-            Self::XiaoEsp32S3 => (1..=20).contains(&gpio),
+            Self::XiaoEsp32S3 | Self::Dfr1154 => (1..=20).contains(&gpio),
             Self::Esp32P4FunctionEv => (16..=23).contains(&gpio) || (49..=54).contains(&gpio),
             Self::Esp32S31FunctionCore => (42..=57).contains(&gpio),
         }
@@ -101,10 +134,11 @@ impl Board {
     /// The pin of another board that takes this one's place: the one at the same position
     /// if both have the same header, otherwise the one with the same name.
     pub fn counterpart(self, pin: &str, other: Self) -> Option<&'static str> {
+        let same_header = self.is_xiao() && other.is_xiao();
         let same = |name: &&&'static str| match (self.label(pin), other.label(name)) {
-            (Some(label), Some(other)) => label == other,
+            (Some(label), Some(other)) if same_header => label == other,
             // Off the header here, so nothing on that header takes its place.
-            (None, Some(_)) if self.is_xiao() => false,
+            (None, Some(_)) if same_header => false,
             _ => **name == pin,
         };
         other.pins().iter().find(same).copied()

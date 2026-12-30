@@ -1282,6 +1282,11 @@ mod tests {
         assert_eq!(layout.change_board(Board::Esp32P4FunctionEv), 0);
         assert_eq!(layout.wiring().unwrap().leds, [("led".into(), 3)]);
         assert_eq!(layout.wiring().unwrap().board.chip(), "ESP32-P4");
+        // The labels of the DFR1154 are not places on the XIAO header.
+        for board in [Board::Dfr1154, Board::XiaoEsp32S3, Board::Dfr1154] {
+            assert_eq!(layout.change_board(board), 0);
+            assert_eq!(layout.wiring().unwrap().leds, [("led".into(), 3)]);
+        }
     }
     #[test]
     fn sound_needs_its_clocks_and_a_data_pin_of_its_own() {

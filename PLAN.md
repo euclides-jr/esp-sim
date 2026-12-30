@@ -189,6 +189,7 @@ Smaller known gaps:
 - On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only; on the S3 also LCDs, OLEDs, and PWM (`examples/s3-lcd-demo`). The other parts are untested there, and no firmware reads the ADC. LCDs are no longer tested on the C6.
 - The P4 and S31 boards are drawn without artwork and without their 5 V pins.
 - Sound is shown but not played by the computer, and the ES8311's microphone hears only silence or a tone. esp-emu can record and feed WAV files (`--part-wav`, `--part-wav-in`). An amplifier's SD pin wired to 3V3 or GND counts as open. `examples/s3-audio-demo` has not run on hardware.
+- The DFR1154 has only its connectors, BOOT, LED, and amplifier pins. Its light sensor (LTR-308 on GPIO8/9) does not answer, and there is no 5 V supply to wire an LCD to.
 - Turning a knob pauses when the pointer leaves the window.
 - Wires cannot be bent by hand.
 - LEDs, buttons, OLEDs, LCDs, and parts wired to one another (a knob on an ADS1115, anything behind an I2C switch) still need a new start when they change. The first four share the co-simulation connection, which esp-emu would let register again.

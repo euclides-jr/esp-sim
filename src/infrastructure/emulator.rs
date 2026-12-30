@@ -240,6 +240,9 @@ impl Simulator for EspEmulator {
             .arg(firmware)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if wiring.board.logs_over_usb() {
+            command.args(["--console", "usb-jtag"]);
+        }
         let parts = Parts::new(&self.part_modules, &wiring)?;
         let board = parts.add_to(&mut command)?;
         #[cfg(target_os = "linux")]

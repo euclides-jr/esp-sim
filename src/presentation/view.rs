@@ -30,6 +30,9 @@ fn describe(kind: PartKind) -> &'static str {
         PartKind::Board(Board::Esp32S31FunctionCore) => {
             "ESP32-S31-Function-CoreBoard-1 · header J2"
         }
+        PartKind::Board(Board::Dfr1154) => {
+            "DFR1154 AI camera board · CAM and Gravity connectors, BOOT button, LED, amplifier pins · log over USB"
+        }
         PartKind::Led => "Red LED · A / C",
         PartKind::Button => "Push button · A / B · hold to press, right-click to latch",
         PartKind::Resistor => "220 Ω · series connectivity only; no analog current model",

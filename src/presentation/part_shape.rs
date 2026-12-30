@@ -14,7 +14,7 @@ pub(super) fn size(part: &Component) -> (f32, f32) {
 fn upright_size(kind: PartKind) -> (f32, f32) {
     match kind {
         PartKind::Board(board) if board.is_xiao() => (340., 320.),
-        PartKind::Board(board) => (300., 50. + PIN_PITCH * board.left_pins() as f32),
+        PartKind::Board(board) => (300., 50. + PIN_PITCH * board.rows() as f32),
         PartKind::Led => (110., 130.),
         PartKind::Button => (170., 140.),
         PartKind::Resistor => (150., 80.),
