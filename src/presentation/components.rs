@@ -1,19 +1,29 @@
-use super::{Studio, part_shape};
+use super::{Studio, part_shape, wire_router::Rect};
 use crate::domain::{
-    Component, PartKind,
+    Component, PartKind, Rotation,
     board::Board,
     module::{Action, REMOTE_KEYS, Shown},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
-/// Convert an RGB888 controller frame to the BGRA texture GPUI expects.
-pub(super) fn lcd_image(frame: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+/// Convert an RGB888 controller frame to the BGRA texture GPUI expects,
+/// turned the way the panel is.
+pub(super) fn lcd_image(
+    frame: &[u8],
+    rotation: Rotation,
+) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let panel = crate::domain::st77xx::WAVESHARE_35_LCD_F;
     let pixels = frame
         .chunks_exact(3)
         .flat_map(|p| [p[2], p[1], p[0], 0xff])
         .collect();
     let buffer = image::RgbaImage::from_raw(panel.width as u32, panel.height as u32, pixels)?;
+    let buffer = match rotation {
+        Rotation::Upright => buffer,
+        Rotation::Quarter => image::imageops::rotate90(&buffer),
+        Rotation::Half => image::imageops::rotate180(&buffer),
+        Rotation::ThreeQuarters => image::imageops::rotate270(&buffer),
+    };
     Some(std::sync::Arc::new(gpui::RenderImage::new(vec![
         image::Frame::new(buffer),
     ])))
@@ -38,7 +48,7 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
             )
             .child(caption("XIAO ESP32C6", 278., z)),
         PartKind::Board(board) => {
-            let (width, height) = part_shape::size(part.kind);
+            let (width, height) = part_shape::size(part);
             let art = (120., 130.);
             body(studio, part, 0x26303a, cx)
                 .child(
@@ -118,17 +128,14 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
             body(studio, part, 0x123253, cx)
                 .child(caption(
                     format!("SSD1306 · 128×64 · 0x{address:02X}"),
-                    8.,
+                    part_shape::caption_top(part),
                     z,
                 ))
-                .child(
-                    oled_glass(frame)
-                        .absolute()
-                        .left(px(14. * z))
-                        .top(px(34. * z))
-                        .w(px(256. * z))
-                        .h(px(128. * z)),
-                )
+                .child(over_glass(
+                    oled_glass(frame, part.rotation).absolute(),
+                    part,
+                    z,
+                ))
         }
         PartKind::Sht31 | PartKind::Dht22 => {
             let (color, name) = if part.kind == PartKind::Sht31 {
@@ -331,22 +338,25 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
             ),
         PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
             .child(
-                div()
-                    .absolute()
-                    .left(px(80. * z))
-                    .top(px(24. * z))
-                    .w(px(240. * z))
-                    .h(px(360. * z))
+                over_glass(div().absolute(), part, z)
                     .bg(rgb(0x000000))
                     .children(
                         studio
                             .lcds
                             .get(&part.id)
-                            .map(|image| gpui::img(image.clone()).size_full()),
+                            .map(|lcd| gpui::img(lcd.image.clone()).size_full()),
                     ),
             )
-            .child(caption("Waveshare 3.5 LCD (F)", 396., z))
-            .child(note("ST7796S · 320×480", 418., z)),
+            .child(caption(
+                "Waveshare 3.5 LCD (F)",
+                part_shape::caption_top(part),
+                z,
+            ))
+            .child(note(
+                "ST7796S · 320×480",
+                part_shape::caption_top(part) + 22.,
+                z,
+            )),
     }
     .into_any_element()
 }
@@ -354,7 +364,7 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
 /// The outline every part shares: placed on the canvas, selectable, and draggable.
 fn body(studio: &Studio, part: &Component, color: u32, cx: &Context<Studio>) -> Stateful<Div> {
     let z = studio.zoom;
-    let (w, h) = part_shape::size(part.kind);
+    let (w, h) = part_shape::size(part);
     let id = part.id.clone();
     div()
         .id(SharedString::from(format!("component-{}", part.id)))
@@ -519,13 +529,27 @@ fn strip(pixels: Vec<[u8; 3]>) -> gpui::Canvas<()> {
         },
     )
 }
-fn oled_glass(frame: Vec<u8>) -> gpui::Canvas<()> {
+/// Puts something exactly over the glass of a display.
+fn over_glass<E: Styled>(element: E, part: &Component, z: f32) -> E {
+    let glass = part_shape::glass(part);
+    element
+        .left(px(glass.x * z))
+        .top(px(glass.y * z))
+        .w(px(glass.w * z))
+        .h(px(glass.h * z))
+}
+fn oled_glass(frame: Vec<u8>, rotation: Rotation) -> gpui::Canvas<()> {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             window.paint_quad(gpui::fill(bounds, rgb(0x050a0f)));
-            let sx = bounds.size.width / 128.;
-            let sy = bounds.size.height / 64.;
+            let (columns, rows) = if rotation.is_sideways() {
+                (64., 128.)
+            } else {
+                (128., 64.)
+            };
+            let sx = bounds.size.width / columns;
+            let sy = bounds.size.height / rows;
             // One rectangle per run of lit pixels in a row.
             for y in 0..64 {
                 let lit = |x: &usize| frame[(y / 8) * 128 + x] & (1 << (y % 8)) != 0;
@@ -533,10 +557,17 @@ fn oled_glass(frame: Vec<u8>) -> gpui::Canvas<()> {
                 while x < 128 {
                     let run = (x..128).take_while(lit).count();
                     if run > 0 {
+                        let lit = Rect {
+                            x: x as f32,
+                            y: y as f32,
+                            w: run as f32,
+                            h: 1.,
+                        };
+                        let lit = part_shape::turn(lit, (128., 64.), rotation);
                         window.paint_quad(gpui::fill(
                             gpui::Bounds::new(
-                                bounds.origin + gpui::point(sx * x as f32, sy * y as f32),
-                                gpui::size(sx * run as f32, sy),
+                                bounds.origin + gpui::point(sx * lit.x, sy * lit.y),
+                                gpui::size(sx * lit.w, sy * lit.h),
                             ),
                             rgb(0x7ceeff),
                         ));

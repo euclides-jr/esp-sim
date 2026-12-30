@@ -64,6 +64,7 @@ pub(super) fn btn(
 }
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.turn_pictures(window, cx);
         let z = self.zoom;
         let wires = super::wires::render(self, cx);
         let menu = super::wire_menu::render(self, window, cx);
@@ -98,6 +99,7 @@ impl Render for Studio {
             .on_action(cx.listener(|v, _: &Reset, _, cx| v.reset(cx)))
             .on_action(cx.listener(|v, _: &Pause, _, cx| v.toggle_pause(cx)))
             .on_action(cx.listener(|v, _: &Step, _, cx| v.step(cx)))
+            .on_action(cx.listener(|v, _: &Rotate, _, cx| v.rotate_selected(cx)))
             .on_action(cx.listener(|v, _: &SaveLayout, _, cx| v.save_layout(cx)))
             .on_action(cx.listener(|v, _: &OpenLayout, _, cx| v.open_layout(cx)))
             .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
@@ -249,6 +251,13 @@ impl Render for Studio {
                                     .into_iter()
                                     .flatten(),
                             )
+                            .children(
+                                self.kind(&self.selected)
+                                    .is_some_and(PartKind::is_display)
+                                    .then(|| {
+                                        btn("Rotate · R", 0x343943, |v, c| v.rotate_selected(c), cx)
+                                    }),
+                            )
                             .children((self.selected != "board").then(|| {
                                 btn(
                                     "Remove selected part",
@@ -353,6 +362,7 @@ impl Studio {
         let size = (SIZE * z).max(8.);
         let (align, left, top) = match terminal.side {
             Side::Left => (gpui::TextAlign::Left, 11., -8.),
+            Side::Top => (gpui::TextAlign::Center, -LABEL / 2., 9.),
             Side::Right => (gpui::TextAlign::Right, -11. - LABEL, -8.),
             Side::Bottom => (gpui::TextAlign::Center, -LABEL / 2., -25.),
         };

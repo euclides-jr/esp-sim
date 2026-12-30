@@ -11,6 +11,7 @@ pub type Point = (f32, f32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
+    Top,
     Right,
     Bottom,
 }
@@ -228,6 +229,7 @@ impl Grid {
 fn outward(side: Side) -> usize {
     match side {
         Side::Left => LEFT,
+        Side::Top => UP,
         Side::Right => RIGHT,
         Side::Bottom => DOWN,
     }

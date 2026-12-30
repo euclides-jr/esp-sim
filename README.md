@@ -129,6 +129,13 @@ cd four-displays
 ../../../target/debug/esp-sim
 ```
 
+## Rotating a display
+
+Select an LCD or OLED and press `R`, or click "Rotate" in the properties, to turn it a
+quarter clockwise. This turns the module as if by hand: pins, wires, and picture turn
+together, and a running simulation goes on. Firmware for a landscape screen therefore has
+to draw in landscape itself, as on hardware. The angle is saved with the circuit.
+
 ## ADS1115 external ADC
 
 "Add ADS1115" places a four-channel 16-bit ADC. Wire VCC→3V3, GND→GND, and SCL and SDA to

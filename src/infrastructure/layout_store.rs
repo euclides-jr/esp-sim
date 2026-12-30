@@ -1,7 +1,7 @@
 use crate::domain::board::Board;
 use crate::{
     application::{LayoutStore, Project, Settings},
-    domain::{Component, Connection, Layout, PartKind, PinRef, reading::Reading},
+    domain::{Component, Connection, Layout, PartKind, PinRef, Rotation, reading::Reading},
 };
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
@@ -27,6 +27,9 @@ struct PartDocument {
     id: String,
     kind: String,
     position: (f32, f32),
+    /// Clockwise, in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rotation: Option<u16>,
     /// How far a knob is turned, in percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turned: Option<u8>,
@@ -111,6 +114,11 @@ fn parse_kind(name: &str) -> io::Result<PartKind> {
         _ => Err(io::Error::other(format!("Unknown component kind {name}"))),
     }
 }
+fn parse_rotation(degrees: Option<u16>) -> io::Result<Rotation> {
+    let degrees = degrees.unwrap_or_default();
+    Rotation::from_degrees(degrees)
+        .ok_or_else(|| io::Error::other(format!("Cannot rotate a part by {degrees} degrees")))
+}
 impl LayoutStore for JsonLayoutStore {
     fn save(&self, project: &Project) -> io::Result<()> {
         project.layout.validate().map_err(io::Error::other)?;
@@ -129,6 +137,7 @@ impl LayoutStore for JsonLayoutStore {
                         id: p.id.clone(),
                         kind: kind_name(p.kind).into(),
                         position: p.position,
+                        rotation: Some(p.rotation.degrees()).filter(|degrees| *degrees != 0),
                         turned: project.settings.knobs.get(&p.id).copied(),
                         reading: project.settings.sensors.get(&p.id).map(|reading| {
                             ReadingDocument {
@@ -193,6 +202,7 @@ impl LayoutStore for JsonLayoutStore {
                             id: p.id,
                             kind: parse_kind(&p.kind)?,
                             position: p.position,
+                            rotation: parse_rotation(p.rotation)?,
                         })
                     })
                     .collect::<io::Result<_>>()?,
@@ -250,6 +260,7 @@ mod tests {
                 id: id.into(),
                 kind,
                 position: (0., 0.),
+                rotation: Default::default(),
             });
         }
         let reading = Reading {
@@ -267,6 +278,31 @@ mod tests {
         circuit.0.save(&project).unwrap();
         project.settings.knobs.remove("removed");
         assert_eq!(circuit.0.load().unwrap().settings, project.settings);
+    }
+    #[test]
+    fn rotation_is_saved_only_when_turned() {
+        let circuit = Circuit::new("rotation");
+        let mut layout = Layout::default();
+        for (index, rotation) in Rotation::ALL.into_iter().enumerate() {
+            layout.components.push(Component {
+                id: format!("lcd{index}"),
+                kind: PartKind::WaveshareLcd35F,
+                position: (0., 0.),
+                rotation,
+            });
+        }
+        let project = Project {
+            layout,
+            settings: Settings::default(),
+            firmware: None,
+        };
+        circuit.0.save(&project).unwrap();
+        let file = std::fs::read_to_string(&circuit.0.0).unwrap();
+        assert_eq!(file.matches("rotation").count(), 3);
+        assert!(circuit.0.load().unwrap().layout == project.layout);
+
+        std::fs::write(&circuit.0.0, file.replace("270", "45")).unwrap();
+        assert!(circuit.0.load().is_err());
     }
     #[test]
     fn settings_are_optional_and_kept_in_range() {

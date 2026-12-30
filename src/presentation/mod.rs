@@ -1,7 +1,7 @@
 use crate::{
     application::{LayoutStore, Pace, Project, Settings, SimulationEvent, Simulator},
     domain::{
-        Layout, PartKind,
+        Layout, PartKind, Rotation,
         board::Board,
         module::{Action, Shown},
     },
@@ -19,12 +19,28 @@ mod wires;
 gpui::actions!(
     studio,
     [
-        Run, Stop, Reset, Pause, Step, SaveLayout, OpenLayout, Undo, Redo
+        Run, Stop, Reset, Pause, Step, SaveLayout, OpenLayout, Undo, Redo, Rotate
     ]
 );
 struct ComponentDrag {
     pointer: gpui::Point<gpui::Pixels>,
     recorded: bool,
+}
+/// What an LCD shows, and the texture made of it.
+struct LcdPicture {
+    frame: Vec<u8>,
+    rotation: Rotation,
+    image: std::sync::Arc<gpui::RenderImage>,
+}
+impl LcdPicture {
+    fn new(frame: Vec<u8>, rotation: Rotation) -> Option<Self> {
+        let image = components::lcd_image(&frame, rotation)?;
+        Some(Self {
+            frame,
+            rotation,
+            image,
+        })
+    }
 }
 /// What the speed button goes through.
 const SLOWDOWNS: [u32; 4] = [1, 2, 10, 100];
@@ -60,7 +76,7 @@ pub struct Studio {
     /// How many times slower than normal the chip runs when it is not paused.
     slowdown: u32,
     displays: std::collections::HashMap<String, Vec<u8>>,
-    lcds: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    lcds: std::collections::HashMap<String, LcdPicture>,
     status: String,
     serial: serial_log::SerialLog,
 }
@@ -241,6 +257,26 @@ impl Studio {
         position.1 += delta.1;
         cx.notify();
     }
+    /// Turns the selected display a quarter clockwise around its center. The wiring stays,
+    /// so a running simulation goes on.
+    fn rotate_selected(&mut self, cx: &mut Context<Self>) {
+        let selected = |part: &&mut crate::domain::Component| part.id == self.selected;
+        let before = self.layout.clone();
+        let Some(part) = self.layout.components.iter_mut().find(selected) else {
+            return;
+        };
+        if !part.kind.is_display() {
+            return;
+        }
+        let (w, h) = part_shape::size(part);
+        part.rotation = part.rotation.next();
+        let (turned_w, turned_h) = part_shape::size(part);
+        part.position.0 += (w - turned_w) / 2.;
+        part.position.1 += (h - turned_h) / 2.;
+        self.history.record(&before);
+        self.drag = None;
+        cx.notify();
+    }
     fn hold_knob(&mut self, id: String, pointer: gpui::Point<gpui::Pixels>) {
         self.selected = id.clone();
         self.held_knob = Some((id, pointer));
@@ -411,6 +447,7 @@ impl Studio {
                 (430. - self.pan.0) / self.zoom,
                 (120. - self.pan.1) / self.zoom,
             ),
+            rotation: Default::default(),
         });
         // The ID may have belonged to a removed part.
         self.knobs.remove(&id);
@@ -661,17 +698,30 @@ impl Studio {
             .any(|p| p.id == id && p.kind == crate::domain::PartKind::WaveshareLcd35F);
         if !is_lcd {
             self.displays.insert(id, frame);
-        } else if let Some(image) = components::lcd_image(&frame) {
+        } else if let Some(lcd) = LcdPicture::new(frame, self.layout.rotation(&id)) {
             // Each frame is a new texture, so release the one it replaces.
-            if let Some(old) = self.lcds.insert(id, image) {
-                cx.drop_image(old, None);
+            if let Some(old) = self.lcds.insert(id, lcd) {
+                cx.drop_image(old.image, None);
             }
         }
     }
     fn clear_displays(&mut self, cx: &mut Context<Self>) {
         self.displays.clear();
-        for (_, image) in self.lcds.drain() {
-            cx.drop_image(image, None);
+        for (_, lcd) in self.lcds.drain() {
+            cx.drop_image(lcd.image, None);
+        }
+    }
+    /// Firmware may not draw again after its LCD was turned, so turn the last picture.
+    fn turn_pictures(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        for (id, lcd) in &mut self.lcds {
+            let rotation = self.layout.rotation(id);
+            if lcd.rotation == rotation {
+                continue;
+            }
+            if let Some(turned) = LcdPicture::new(std::mem::take(&mut lcd.frame), rotation) {
+                let old = std::mem::replace(lcd, turned);
+                cx.drop_image(old.image, Some(window));
+            }
         }
     }
 

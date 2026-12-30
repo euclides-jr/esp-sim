@@ -44,6 +44,10 @@ impl PartKind {
             _ => &[],
         }
     }
+    /// Displays are the parts that can be rotated.
+    pub fn is_display(self) -> bool {
+        matches!(self, Self::Oled | Self::WaveshareLcd35F)
+    }
     pub fn pins(self) -> &'static [&'static str] {
         match self {
             Self::Board(board) => board.pins(),
@@ -67,11 +71,43 @@ impl PartKind {
         }
     }
 }
+/// How far a part is turned clockwise on the canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rotation {
+    #[default]
+    Upright,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+impl Rotation {
+    pub const ALL: [Self; 4] = [
+        Self::Upright,
+        Self::Quarter,
+        Self::Half,
+        Self::ThreeQuarters,
+    ];
+    pub fn degrees(self) -> u16 {
+        self as u16 * 90
+    }
+    pub fn from_degrees(degrees: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.degrees() == degrees)
+    }
+    /// A quarter turn further clockwise.
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+    /// Whether width and height trade places.
+    pub fn is_sideways(self) -> bool {
+        matches!(self, Self::Quarter | Self::ThreeQuarters)
+    }
+}
 #[derive(Clone, PartialEq)]
 pub struct Component {
     pub id: String,
     pub kind: PartKind,
     pub position: (f32, f32),
+    pub rotation: Rotation,
 }
 #[derive(Clone, PartialEq)]
 pub struct PinRef {
@@ -100,6 +136,7 @@ impl Default for Layout {
             id: id.into(),
             kind,
             position,
+            rotation: Default::default(),
         })
         .collect();
         let connections = [
@@ -134,6 +171,10 @@ impl Layout {
             .find(|p| p.id == id)
             .expect("validated demo component")
             .position
+    }
+    pub fn rotation(&self, id: &str) -> Rotation {
+        let part = self.components.iter().find(|part| part.id == id);
+        part.map(|part| part.rotation).unwrap_or_default()
     }
     pub fn board(&self) -> Board {
         let boards = self.components.iter().filter_map(|part| match part.kind {
@@ -172,6 +213,9 @@ impl Layout {
             }
             if !part.position.0.is_finite() || !part.position.1.is_finite() {
                 return Err(format!("Invalid position for {}", part.id));
+            }
+            if part.rotation != Rotation::Upright && !part.kind.is_display() {
+                return Err(format!("{} cannot be rotated", part.id));
             }
         }
         if self
@@ -752,6 +796,7 @@ mod tests {
                 id: id.into(),
                 kind,
                 position: (0., 0.),
+                rotation: Default::default(),
             });
             for (pin, board_pin) in [
                 ("VCC", "3V3"),
@@ -784,6 +829,7 @@ mod tests {
                 id: "knob".into(),
                 kind: PartKind::Knob,
                 position: (0., 0.),
+                rotation: Default::default(),
             });
             for (pin, board_pin) in pins {
                 let end = |component: &str, pin: &str| PinRef {
@@ -833,6 +879,7 @@ mod tests {
                 id: (*id).into(),
                 kind: *kind,
                 position: (0., 0.),
+                rotation: Default::default(),
             });
             for (pin, supply) in [("VCC", "board.3V3"), ("GND", "board.GND")] {
                 layout.connections.push(Connection {
@@ -984,6 +1031,7 @@ mod tests {
             id: "lcd".into(),
             kind: PartKind::WaveshareLcd35F,
             position: (0., 0.),
+            rotation: Default::default(),
         });
         let wire = |pin: &str, board_pin: &str| Connection {
             from: PinRef {
@@ -1093,6 +1141,7 @@ mod tests {
             id: "r1".into(),
             kind: PartKind::Resistor,
             position: (300., 200.),
+            rotation: Default::default(),
         });
         let wire = layout
             .connections
@@ -1124,6 +1173,7 @@ mod tests {
             id: "r1".into(),
             kind: PartKind::Resistor,
             position: (0., 0.),
+            rotation: Default::default(),
         });
         for (pin, board_pin) in [("1", "GPIO2"), ("2", "GND")] {
             layout.connections.push(Connection {
@@ -1159,6 +1209,7 @@ mod tests {
             id: "led1".into(),
             kind: PartKind::Led,
             position: (600., 200.),
+            rotation: Default::default(),
         });
         for (pin, board_pin) in [("A", "GPIO2"), ("C", "GND")] {
             layout.connections.push(Connection {

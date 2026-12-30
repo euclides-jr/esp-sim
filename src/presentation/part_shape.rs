@@ -1,9 +1,17 @@
 //! Size of each part on the canvas and where its pins sit. Pins are always on an edge,
 //! facing out, so wires never need to enter a part; their labels go inside.
 use super::wire_router::{Rect, Side, Terminal};
-use crate::domain::{Component, Layout, PartKind, PinRef, board::Board};
+use crate::domain::{Component, Layout, PartKind, PinRef, Rotation, board::Board};
 
-pub(super) fn size(kind: PartKind) -> (f32, f32) {
+pub(super) fn size(part: &Component) -> (f32, f32) {
+    let (w, h) = upright_size(part.kind);
+    if part.rotation.is_sideways() {
+        (h, w + caption_room(part.kind))
+    } else {
+        (w, h)
+    }
+}
+fn upright_size(kind: PartKind) -> (f32, f32) {
     match kind {
         PartKind::Board(board) if board.is_xiao() => (340., 320.),
         PartKind::Board(board) => (300., 50. + PIN_PITCH * board.left_pins() as f32),
@@ -23,8 +31,58 @@ pub(super) fn size(kind: PartKind) -> (f32, f32) {
         PartKind::IrReceiver => (150., 300.),
     }
 }
+/// Height a part gets at the top when it is on its side, because its caption, which is
+/// never turned, does not fit beside the glass.
+fn caption_room(kind: PartKind) -> f32 {
+    if kind == PartKind::Oled { 26. } else { 0. }
+}
+/// Where the glass of a display is, from the top left of the part.
+pub(super) fn glass(part: &Component) -> Rect {
+    let (x, y, w, h) = match part.kind {
+        PartKind::Oled => (14., 34., 256., 128.),
+        _ => (80., 24., 240., 360.),
+    };
+    turn_with(part, Rect { x, y, w, h })
+}
+/// The top of a display's caption, in the space its glass and pin labels leave.
+pub(super) fn caption_top(part: &Component) -> f32 {
+    let tops = match part.kind {
+        PartKind::Oled => [8., 12., 182., 12.],
+        _ => [396., 32., 14., 264.],
+    };
+    tops[part.rotation as usize]
+}
+/// Moves something on an upright part to where it is once the part is turned.
+fn turn_with(part: &Component, rect: Rect) -> Rect {
+    let mut turned = turn(rect, upright_size(part.kind), part.rotation);
+    if part.rotation.is_sideways() {
+        turned.y += caption_room(part.kind);
+    }
+    turned
+}
+/// Turns a rectangle together with the area around it, whose top left stays at zero.
+pub(super) fn turn(rect: Rect, (width, height): (f32, f32), rotation: Rotation) -> Rect {
+    let Rect { x, y, w, h } = rect;
+    let (right, below) = (width - x - w, height - y - h);
+    let (x, y) = match rotation {
+        Rotation::Upright => (x, y),
+        Rotation::Quarter => (below, x),
+        Rotation::Half => (right, below),
+        Rotation::ThreeQuarters => (y, right),
+    };
+    let (w, h) = if rotation.is_sideways() {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    Rect { x, y, w, h }
+}
+fn turn_side(side: Side, rotation: Rotation) -> Side {
+    const CLOCKWISE: [Side; 4] = [Side::Left, Side::Top, Side::Right, Side::Bottom];
+    CLOCKWISE[(side as usize + rotation as usize) % CLOCKWISE.len()]
+}
 pub(super) fn bounds(part: &Component) -> Rect {
-    let (w, h) = size(part.kind);
+    let (w, h) = size(part);
     Rect {
         x: part.position.0,
         y: part.position.1,
@@ -37,7 +95,7 @@ pub(super) const BOARD_ART: (f32, f32) = (77., 24.);
 
 pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
     let index = part.kind.pins().iter().position(|name| *name == pin)? as f32;
-    let (w, h) = size(part.kind);
+    let (w, h) = upright_size(part.kind);
     let (side, along) = match part.kind {
         PartKind::Board(board) => board_pin(board, pin)?,
         PartKind::Led => (Side::Bottom, if pin == "C" { 35. } else { 75. }),
@@ -71,13 +129,17 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
             (Side::Bottom, w / 2. + (index - middle) * 40.)
         }
     };
-    let (x, y) = part.position;
-    let at = match side {
-        Side::Left => (x, y + along),
-        Side::Right => (x + w, y + along),
-        Side::Bottom => (x + along, y + h),
+    let (x, y) = match side {
+        Side::Left => (0., along),
+        Side::Top => (along, 0.),
+        Side::Right => (w, along),
+        Side::Bottom => (along, h),
     };
-    Some(Terminal { at, side })
+    let pin = turn_with(part, Rect { x, y, w: 0., h: 0. });
+    Some(Terminal {
+        at: (part.position.0 + pin.x, part.position.1 + pin.y),
+        side: turn_side(side, part.rotation),
+    })
 }
 pub(super) fn find(layout: &Layout, pin: &PinRef) -> Option<Terminal> {
     let part = layout.components.iter().find(|p| p.id == pin.component)?;
@@ -128,5 +190,66 @@ pub(super) fn label(kind: PartKind, pin: &str) -> String {
             _ => pin.into(),
         },
         _ => pin.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_display_keeps_its_pins_on_an_edge_and_off_its_glass() {
+        for kind in [PartKind::Oled, PartKind::WaveshareLcd35F] {
+            for rotation in Rotation::ALL {
+                let part = Component {
+                    id: "display".into(),
+                    kind,
+                    position: (100., 50.),
+                    rotation,
+                };
+                let (w, h) = size(&part);
+                for pin in kind.pins() {
+                    let Terminal { at, side } = terminal(&part, pin).unwrap();
+                    let (x, y) = (at.0 - 100., at.1 - 50.);
+                    let on_edge = match side {
+                        Side::Left => x == 0.,
+                        Side::Top => y == 0.,
+                        Side::Right => x == w,
+                        Side::Bottom => y == h,
+                    };
+                    assert!(on_edge, "{kind:?} {rotation:?} {pin}: {x}, {y}");
+                    assert!((0. ..=w).contains(&x) && (0. ..=h).contains(&y));
+                }
+                let glass = glass(&part);
+                assert!(
+                    glass.x > 0. && glass.x + glass.w < w,
+                    "{kind:?} {rotation:?}"
+                );
+                assert!(
+                    glass.y > 0. && glass.y + glass.h < h,
+                    "{kind:?} {rotation:?}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn turning_goes_clockwise() {
+        let corner = Rect {
+            x: 0.,
+            y: 0.,
+            w: 2.,
+            h: 1.,
+        };
+        let places = Rotation::ALL.map(|rotation| {
+            let turned = turn(corner, (8., 4.), rotation);
+            (turned.x, turned.y, turned.w, turned.h)
+        });
+        let expected = [
+            (0., 0., 2., 1.),
+            (3., 0., 1., 2.),
+            (6., 3., 2., 1.),
+            (0., 6., 1., 2.),
+        ];
+        assert_eq!(places, expected);
     }
 }

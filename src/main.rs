@@ -15,6 +15,7 @@ fn main() {
             gpui::KeyBinding::new("ctrl-shift-z", Redo, Some("Studio")),
             gpui::KeyBinding::new("ctrl-s", SaveLayout, Some("Studio")),
             gpui::KeyBinding::new("ctrl-o", OpenLayout, Some("Studio")),
+            gpui::KeyBinding::new("r", Rotate, Some("Studio")),
             gpui::KeyBinding::new("f5", Run, Some("Studio")),
             gpui::KeyBinding::new("f6", Stop, Some("Studio")),
             gpui::KeyBinding::new("f7", Reset, Some("Studio")),
