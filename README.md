@@ -44,7 +44,7 @@ restore it.
 The resulting `dist/esp-sim-linux-<architecture>-<profile>.tar.gz` includes the
 app, artwork/license files, demo firmware, and a fully wired starter circuit.
 Extract it and run `./run.sh`. esp-emu must be installed separately on PATH.
-The launcher checks that it is version 1.7.0 or newer. No Rust toolchain is needed
+The app checks that it is version 1.7.0 or newer. No Rust toolchain is needed
 at runtime; system graphics and shared libraries are still required. The
 archive targets the build machine's architecture and compatible Linux systems;
 it is not an AppImage or a cross-distribution static binary.

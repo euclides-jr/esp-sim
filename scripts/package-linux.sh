@@ -16,6 +16,7 @@ if [[ $(uname -s) != Linux ]]; then echo "This script packages Linux builds only
 )
 if [[ $profile == release ]]; then cargo build --release --locked --bin esp-sim; else cargo build --locked --bin esp-sim; fi
 bundle="dist/esp-sim-linux-$(uname -m)-$profile"
+rm -rf "$bundle"
 mkdir -p "$bundle/bin" "$bundle/share/esp-sim"
 cp "target/$profile/esp-sim" "$bundle/bin/esp-sim"
 cp -R assets "$bundle/share/esp-sim/"

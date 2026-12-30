@@ -449,8 +449,7 @@ impl Studio {
         let wiring = match self.layout.wiring() {
             Ok(wiring) => wiring,
             Err(error) => {
-                self.status = error;
-                cx.notify();
+                self.fail(error, cx);
                 return;
             }
         };
@@ -459,8 +458,7 @@ impl Studio {
         let rx = match self.simulator.start(&self.firmware, wiring) {
             Ok(rx) => rx,
             Err(e) => {
-                self.status = e.to_string();
-                cx.notify();
+                self.fail(e.to_string(), cx);
                 return;
             }
         };
@@ -488,6 +486,12 @@ impl Studio {
         })
         .detach();
     }
+    /// The reason goes to the serial monitor, which has room for all of it.
+    fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.stop(cx);
+        self.status = "Not running: see the serial monitor".into();
+        self.serial.push(reason);
+    }
     fn show_event(&mut self, event: SimulationEvent, cx: &mut Context<Self>) {
         if event.started {
             self.status = "Running · ESP32-C6".into();
@@ -500,6 +504,9 @@ impl Studio {
         }
         if !event.serial.is_empty() {
             self.serial.push(event.serial);
+        }
+        if let Some(reason) = event.ended {
+            self.fail(reason, cx);
         }
     }
     fn show_frame(&mut self, id: String, frame: Vec<u8>, cx: &mut Context<Self>) {

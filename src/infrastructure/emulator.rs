@@ -15,7 +15,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// How far ahead of the last heartbeat to schedule an input, so that it is not late.
@@ -78,18 +78,66 @@ fn die_with_parent(command: &mut Command) {
     }
 }
 
+/// The oldest esp-emu with everything used here.
+const MIN_VERSION: [u32; 3] = [1, 7, 0];
+
+fn check_version() -> io::Result<()> {
+    let needed = MIN_VERSION.map(|number| number.to_string()).join(".");
+    let output = Command::new("esp-emu")
+        .arg("--version")
+        .output()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => io::Error::other(format!(
+                "esp-emu is not on PATH; install version {needed} or newer"
+            )),
+            _ => io::Error::other(format!("Could not run esp-emu: {error}")),
+        })?;
+    let output = String::from_utf8_lossy(&output.stdout);
+    match version(&output) {
+        Some(found) if found >= MIN_VERSION => Ok(()),
+        found => {
+            let found = found.map_or("an unknown version".into(), |found| {
+                found.map(|number| number.to_string()).join(".")
+            });
+            Err(io::Error::other(format!(
+                "esp-emu {needed} or newer is needed; found {found}"
+            )))
+        }
+    }
+}
+/// The version in what `esp-emu --version` prints, without a suffix such as `-rc2`.
+fn version(output: &str) -> Option<[u32; 3]> {
+    let version = output
+        .lines()
+        .find_map(|line| line.strip_prefix("esp-emu "))?;
+    let mut numbers = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|number| number.parse().ok());
+    Some([numbers.next()??, numbers.next()??, numbers.next()??])
+}
+
 /// What esp-emu announces in its log once it is ready.
 struct Announced {
     /// The co-simulation address, or esp-emu's last words if it exits before that.
     cosim: mpsc::Receiver<Result<SocketAddr, String>>,
     control: mpsc::Receiver<SocketAddr>,
 }
+/// The last error in the log if esp-emu is exiting.
+fn last_words(
+    cosim: &mpsc::Receiver<Result<SocketAddr, String>>,
+    otherwise: impl std::fmt::Display,
+) -> String {
+    match cosim.recv_timeout(Duration::from_secs(1)) {
+        Ok(Err(line)) => line,
+        _ => otherwise.to_string(),
+    }
+}
 /// Reads esp-emu's log to its end, so that it never blocks on a full pipe.
 fn follow_log(stderr: ChildStderr) -> Announced {
     let (tx, cosim) = mpsc::channel();
     let (control_tx, control) = mpsc::channel();
     thread::spawn(move || {
-        let mut last = String::from("esp-emu exited");
+        let mut last = String::from("it gave no reason");
         for line in io::BufReader::new(stderr).lines().map_while(Result::ok) {
             if let Some(address) = address_after(&line, "tcp: listening on ") {
                 let _ = tx.send(Ok(address));
@@ -97,7 +145,11 @@ fn follow_log(stderr: ChildStderr) -> Announced {
             if let Some(address) = address_after(&line, "control channel listening on ") {
                 let _ = control_tx.send(address);
             }
-            if !line.trim().is_empty() {
+            if ["Error", "error:", "[ERROR"]
+                .iter()
+                .any(|start| line.starts_with(start))
+                || line.contains("panicked")
+            {
                 last = line;
             }
         }
@@ -161,6 +213,7 @@ impl Simulator for EspEmulator {
         if !firmware.is_file() {
             return Err(io::Error::other("Firmware image not found"));
         }
+        check_version()?;
         let mut command = Command::new("esp-emu");
         command
             .args(["--chip", "esp32c6", "--cosim-tcp", "127.0.0.1:0"])
@@ -183,11 +236,11 @@ impl Simulator for EspEmulator {
         self.pressed_buttons.clear();
         self.firmware = Some(LoadedFirmware::new(firmware));
         let stdout = child.stdout.take().unwrap();
-        let announced = follow_log(child.stderr.take().unwrap());
+        let Announced { cosim, control } = follow_log(child.stderr.take().unwrap());
         self.process = Some(child);
         let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
         let logs = tx.clone();
-        self.controls = parts.map(|parts| parts.control(announced.control, tx.clone()));
+        self.controls = parts.map(|parts| parts.control(control, tx.clone()));
         if let Some(controls) = &self.controls {
             for (id, percent) in &self.knob_positions {
                 controls.turn(id, *percent);
@@ -211,17 +264,15 @@ impl Simulator for EspEmulator {
         let gpio = self.gpio.clone();
         let clock = self.clock.clone();
         thread::spawn(move || {
-            let connection = announced
-                .cosim
+            let connection = cosim
                 .recv()
                 .unwrap_or_else(|closed| Err(closed.to_string()))
-                .and_then(|address| join(address, &wiring, &tx).map_err(|e| e.to_string()));
+                .and_then(|address| join(address, &wiring, &tx).map_err(|e| last_words(&cosim, e)));
             let (mut s, initial_levels) = match connection {
                 Ok(joined) => joined,
                 Err(error) => {
-                    let _ = tx.send_blocking(SimulationEvent::serial(format!(
-                        "Co-simulation connection failed: {error}"
-                    )));
+                    let reason = format!("Could not start the simulation: {error}");
+                    let _ = tx.send_blocking(SimulationEvent::ended(reason));
                     return;
                 }
             };
@@ -263,7 +314,7 @@ impl Simulator for EspEmulator {
                         };
                         let id = scalar(request, 1).unwrap_or(0);
                         if bus_reply(&mut s, Bus::I2c, id, ack, &data).is_err() {
-                            return;
+                            break;
                         }
                     }
                 }
@@ -301,6 +352,10 @@ impl Simulator for EspEmulator {
                     }
                 }
             }
+            // Nobody listens any more if the user stopped it.
+            let last_words = last_words(&cosim, "connection lost");
+            let reason = format!("esp-emu stopped unexpectedly: {last_words}");
+            let _ = tx.send_blocking(SimulationEvent::ended(reason));
         });
         Ok(rx)
     }
@@ -395,6 +450,13 @@ impl Drop for EspEmulator {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reads_the_version_below_the_banner() {
+        let banner = "   ESP32 series emulator · v1.7.0\n\nesp-emu 1.10.2-rc2\n";
+        assert_eq!(version(banner), Some([1, 10, 2]));
+        assert!([1, 10, 2] > MIN_VERSION);
+        assert_eq!(version("esp-emu unknown"), None);
+    }
     #[test]
     fn finds_the_port_in_the_log() {
         let line = "[INFO  cosim] tcp: listening on 127.0.0.1:38007";

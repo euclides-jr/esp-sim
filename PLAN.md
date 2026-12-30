@@ -164,19 +164,18 @@ Several panels can share every signal except CS. A transfer names only a chip-se
 
 ## Linux packaging
 
-`scripts/package-linux.sh` builds an optimized app and firmware, then packages binaries, assets and attribution, firmware, a complete starter circuit, and `run.sh` into a Linux architecture-specific tarball. `--debug` makes a development bundle. esp-emu is an external runtime dependency, checked by the launcher. Resources resolve beside the installed binary (or via ESP_SIM_RESOURCE_DIR); presentation receives its asset path from the composition root.
+`scripts/package-linux.sh` builds an optimized app and firmware, then packages binaries, assets and attribution, firmware, a complete starter circuit, and `run.sh` into a Linux architecture-specific tarball. `--debug` makes a development bundle. esp-emu is an external runtime dependency; the app checks its version at every start. Resources resolve beside the installed binary (or via ESP_SIM_RESOURCE_DIR); presentation receives its asset path from the composition root.
 
-The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and never overwrites an existing circuit. ESP_SIM_PROJECT_DIR selects another directory. A relocated aarch64 debug archive was extracted under /tmp and started on Wayland; startup circuit copying, resources, and process startup were checked. Release-profile packaging and other systems still need verification. See README.md for prerequisites and commands.
+The launcher defaults to a project directory under XDG_DATA_HOME/esp-sim and never overwrites an existing circuit. ESP_SIM_PROJECT_DIR selects another directory. A relocated aarch64 debug archive was extracted under /tmp and started on Wayland; startup circuit copying, resources, and process startup were checked. The x86_64 release bundle was run on Fedora 45 with GNOME from a path with a space and a fresh profile, also without esp-emu and with firmware for another chip. Other distributions and an aarch64 release bundle still need verification. See README.md for prerequisites and commands.
 
 ## Remaining steps
 
 In suggested order. The sections under "Next development phase" hold the wider goals and acceptance criteria.
 
-1. **Release checks:** the packaging script and bundle, and the release desktop build, have not been tested since the move to esp-emu 1.7.0. Check the esp-emu version in the app itself (only `packaging/run.sh` does now), and check that a failed esp-emu start shows a useful message.
-2. **Real hardware:** none of the example firmware has been run on a board here. Compare LCD colors and orientation first.
-3. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
-4. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
-5. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
+1. **Real hardware:** none of the example firmware has been run on a board here; this needs a XIAO ESP32C6 plugged in. Compare LCD colors and orientation first.
+2. **More ready-made esp-emu parts:** servo, rotary encoder, DHT22, WS2812, infrared. Check each one's license and pins before adding it.
+3. **Simulation control:** add and remove parts while running, then pause, step, and slow motion. esp-emu 1.7.0 appears to support these; none has been tried here.
+4. **More chips:** ESP32-S3, S31, and P4, each as its own verified step.
 
 Smaller known gaps:
 
@@ -194,7 +193,7 @@ Smaller known gaps:
 
 ### 7. Reliability and release readiness — immediate priority
 
-- Handle emulator startup failure, early exit, crash, port conflicts, failed registration, dropped connections, and malformed protocol frames. Show actionable errors and a correct simulation state in the UI.
+- Done: a missing or old esp-emu, a failed start, and a crash stop the simulation and show the reason in the serial monitor. Still to do: malformed protocol frames.
 - Done: F7 is a real chip reset, stopping reaps esp-emu, and on Linux esp-emu also stops if the app crashes or is killed. `lifecycle_probe` covers this. Still to do: the same cleanup on other systems.
 - Keep Run/Stop/Reset idempotent, cancel startup retries and workers on stop, close sockets, reap processes, and prevent stale events or GPIO claims from surviving a session change.
 - Per-session ports are done: esp-emu picks one and the adapter reads it from its log. Define reconnect behavior explicitly; do not resume with stale pin or peripheral state.

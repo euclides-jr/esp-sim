@@ -4,6 +4,8 @@ use std::{collections::HashMap, io};
 pub struct SimulationEvent {
     /// The circuit is connected to the running chip.
     pub started: bool,
+    /// Why the simulation ended by itself.
+    pub ended: Option<String>,
     /// An LED and how bright it looks, from 0 to 1.
     pub led: Option<(String, f32)>,
     pub serial: String,
@@ -13,6 +15,12 @@ impl SimulationEvent {
     pub fn started() -> Self {
         Self {
             started: true,
+            ..Default::default()
+        }
+    }
+    pub fn ended(reason: String) -> Self {
+        Self {
+            ended: Some(reason),
             ..Default::default()
         }
     }

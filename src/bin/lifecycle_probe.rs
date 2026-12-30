@@ -1,5 +1,5 @@
-//! End-to-end check of chip reset, of two simulations running at the same time, and of
-//! cleanup after a killed app, using the bundled C6 firmware and the real esp-emu adapter.
+//! End-to-end check of chip reset, of two simulations running at the same time, of cleanup
+//! after a killed app, and of what is reported when esp-emu fails, using the bundled C6 firmware and the real esp-emu adapter.
 #![allow(dead_code)]
 #[path = "../application.rs"]
 mod application;
@@ -31,6 +31,7 @@ impl Session {
     fn count(&mut self, text: &str) -> usize {
         while let Ok(event) = self.events.try_recv() {
             self.serial.push(event.serial);
+            self.serial.extend(event.ended);
         }
         self.serial.iter().filter(|l| l.contains(text)).count()
     }
@@ -48,17 +49,20 @@ impl Session {
 fn check(ok: bool, failure: &str) -> Result<(), String> {
     ok.then_some(()).ok_or_else(|| failure.into())
 }
-/// How many esp-emu processes run this firmware file.
-fn emulators(firmware: &std::path::Path) -> usize {
+/// The process IDs of every esp-emu running this firmware file.
+fn emulators(firmware: &std::path::Path) -> Vec<String> {
     let firmware = firmware.to_string_lossy();
     std::fs::read_dir("/proc")
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|process| std::fs::read(process.path().join("cmdline")).ok())
-        .map(|line| String::from_utf8_lossy(&line).into_owned())
-        .filter(|line| line.starts_with("esp-emu\0") && line.contains(&*firmware))
-        .count()
+        .filter(|process| {
+            let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
+            let line = String::from_utf8_lossy(&line);
+            line.starts_with("esp-emu\0") && line.contains(&*firmware)
+        })
+        .filter_map(|process| process.file_name().into_string().ok())
+        .collect()
 }
 /// Runs this probe again as an app holding a simulation open, and kills it.
 fn check_killed_app(firmware: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -71,10 +75,62 @@ fn check_killed_app(firmware: &std::path::Path) -> Result<(), Box<dyn std::error
     app.kill()?;
     app.wait()?;
     std::thread::sleep(Duration::from_millis(500));
-    check(started == 1, "the second app did not start one simulation")?;
     check(
-        emulators(firmware) == 0,
+        started.len() == 1,
+        "the second app did not start one simulation",
+    )?;
+    check(
+        emulators(firmware).is_empty(),
         "a killed app left esp-emu running",
+    )?;
+    Ok(())
+}
+/// Every way esp-emu can fail must say so, and why.
+fn check_failures(firmware: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut crashing = Session::start(firmware)?;
+    crashing.wait(BOOTED, 1)?;
+    for id in emulators(firmware) {
+        std::process::Command::new("kill")
+            .args(["-9", &id])
+            .status()?;
+    }
+    crashing.wait("esp-emu stopped unexpectedly: it gave no reason", 1)?;
+
+    // The chip ID in the image header, set to the ESP32-S3's.
+    let mut other_chip = std::fs::read(firmware)?;
+    other_chip[12..14].copy_from_slice(&[9, 0]);
+    std::fs::write(firmware, other_chip)?;
+    Session::start(firmware)?.wait("chip_id mismatch", 1)?;
+
+    let tools = std::env::temp_dir().join(format!("lifecycle-tools-{}", std::process::id()));
+    std::fs::create_dir(&tools)?;
+    let result = check_versions(firmware, &tools);
+    std::fs::remove_dir_all(&tools)?;
+    result
+}
+/// Runs this probe again with only `tools` on PATH: empty, then with an old esp-emu.
+fn check_versions(
+    firmware: &std::path::Path,
+    tools: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let refusal = || -> std::io::Result<String> {
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .arg(firmware)
+            .env("PATH", tools)
+            .output()?;
+        Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    check(
+        refusal()?.contains("esp-emu is not on PATH"),
+        "a missing esp-emu was not reported",
+    )?;
+    let old = tools.join("esp-emu");
+    std::fs::write(&old, "#!/bin/sh\necho esp-emu 1.6.9\n")?;
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755))?;
+    check(
+        refusal()?.contains("found 1.6.9"),
+        "an old esp-emu was not refused",
     )?;
     Ok(())
 }
@@ -89,10 +145,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A copy, so that the check can change it.
     let firmware = std::env::temp_dir().join(format!("lifecycle-{}.bin", std::process::id()));
     std::fs::copy(built, &firmware)?;
-    let result = run(&firmware).and_then(|()| check_killed_app(&firmware));
+    let result = run(&firmware)
+        .and_then(|()| check_killed_app(&firmware))
+        .and_then(|()| check_failures(&firmware));
     std::fs::remove_file(&firmware)?;
     result?;
-    println!("Lifecycle verified: parallel simulations, reset, rebuilt firmware, killed app");
+    println!(
+        "Lifecycle verified: parallel simulations, reset, rebuilt firmware, killed app, reported failures"
+    );
     Ok(())
 }
 fn run(firmware: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
