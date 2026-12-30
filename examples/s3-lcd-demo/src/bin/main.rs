@@ -1,5 +1,5 @@
-//! A Slint stopwatch on the Waveshare 3.5inch RPi LCD (F), worked by one push button:
-//! press to start or stop, hold for a second to reset.
+//! A Slint stopwatch on the Waveshare 3.5inch RPi LCD (F), worked by touch or a push
+//! button: press to start or stop, hold for a second to reset.
 #![no_std]
 #![no_main]
 #![deny(clippy::mem_forget)]
@@ -18,9 +18,10 @@ use s3_lcd_demo::{
     lcd::{self, Display},
     stopwatch::Stopwatch,
     ticker::Ticker,
+    touch::{Gt911, Touch},
 };
 use slint::platform::{
-    Platform, WindowAdapter,
+    Platform, PointerEventButton, WindowAdapter, WindowEvent,
     software_renderer::{
         LineBufferProvider, MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel,
     },
@@ -78,6 +79,8 @@ fn main() -> ! {
         mut backlight,
         button,
         timers,
+        mut touch,
+        reset: _reset,
         ..
     } = lcd::init(p, &mut buffer);
 
@@ -88,12 +91,19 @@ fn main() -> ! {
     app.show().unwrap();
 
     let mut line = [Rgb565Pixel(0); lcd::WIDTH as usize];
+    if touch.is_none() {
+        println!("TOUCH:none");
+    }
+    let mut finger = None;
     let mut stopwatch = Stopwatch::default();
     let mut lit = false;
     let ticker = Ticker::new(timers, Elapsed::from_millis(5));
     loop {
         let now = Instant::now().duration_since_epoch();
-        if stopwatch.update(button.is_low(), now) {
+        if let Some(touch) = &mut touch {
+            follow(touch, &mut finger, &window);
+        }
+        if stopwatch.update(app.get_touched() || button.is_low(), now) {
             println!(
                 "BUTTON:{} running={} ms={}",
                 if stopwatch.pressed() {
@@ -121,6 +131,37 @@ fn main() -> ! {
         if !drawn {
             ticker.wait();
         }
+    }
+}
+
+/// Passes what the finger does on to Slint.
+fn follow(
+    touch: &mut Gt911,
+    finger: &mut Option<slint::LogicalPosition>,
+    window: &MinimalSoftwareWindow,
+) {
+    let button = PointerEventButton::Left;
+    match touch.poll() {
+        Ok(None) => {}
+        Ok(Some(Touch::Down { x, y })) => {
+            let position = slint::LogicalPosition::new(x.into(), y.into());
+            let old = finger.replace(position);
+            if old != Some(position) {
+                println!("TOUCH:{x},{y}");
+                window.dispatch_event(match old {
+                    None => WindowEvent::PointerPressed { position, button },
+                    Some(_) => WindowEvent::PointerMoved { position },
+                });
+            }
+        }
+        Ok(Some(Touch::Up)) => {
+            if let Some(position) = finger.take() {
+                println!("TOUCH:up");
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+                window.dispatch_event(WindowEvent::PointerExited);
+            }
+        }
+        Err(error) => println!("TOUCH:{error:?}"),
     }
 }
 

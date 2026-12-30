@@ -31,7 +31,9 @@ fn describe(kind: PartKind) -> &'static str {
         PartKind::Led => "Red LED · A / C",
         PartKind::Button => "Push button · A / B · hold to press, right-click to latch",
         PartKind::Resistor => "220 Ω · series connectivity only; no analog current model",
-        PartKind::WaveshareLcd35F => "320×480 ST7796S over SPI · touch not simulated",
+        PartKind::WaveshareLcd35F => {
+            "320×480 ST7796S over SPI · GT911 touch over I2C: wire TP_SDA and TP_SCL, run, and click the glass"
+        }
         PartKind::Knob => {
             "Potentiometer · drag or scroll to turn · SIG needs an ADC pin or an ADS1115 input"
         }
@@ -64,7 +66,11 @@ pub(super) fn btn(
 }
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.turn_pictures(window, cx);
+        self.turn_pictures();
+        self.release_old_pictures(window);
+        for lcd in self.lcds.values_mut() {
+            lcd.drawn = true;
+        }
         let z = self.zoom;
         let wires = super::wires::render(self, cx);
         let menu = super::wire_menu::render(self, window, cx);
@@ -78,12 +84,16 @@ impl Render for Studio {
                 cx.listener(|v, _, _, cx| {
                     v.drag = None;
                     v.held_knob = None;
+                    v.lift_finger();
                     v.release_held_button(cx);
                 }),
             )
             .on_mouse_up_out(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, _, cx| v.release_held_button(cx)),
+                cx.listener(|v, _, _, cx| {
+                    v.lift_finger();
+                    v.release_held_button(cx);
+                }),
             )
             .on_mouse_up(
                 gpui::MouseButton::Middle,

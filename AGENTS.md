@@ -14,6 +14,7 @@ Resolve skills through the session's available-skills catalog. Do not hardcode a
 - `src/infrastructure/`: esp-emu lifecycle, TCP/protobuf transport, and JSON/filesystem persistence. Implements application ports; never imports presentation.
 - `src/presentation/`: GPUI event handling, UI state, and rendering. Depends on domain and application ports; never creates or imports concrete infrastructure adapters.
 - `src/main.rs`: composition root. Chooses adapters, injects them into the UI, binds keys, and opens the window.
+- `parts/`: our own esp-emu parts, separate WebAssembly crates. Build them with `scripts/build-parts.sh`; the results are committed in `assets/parts`.
 - `examples/c6-gpio-demo/`: separate embedded firmware project; preserve the esp-generate structure.
 
 Keep protocol and persistence formats in adapters. Preserve the existing circuit JSON format and keyboard shortcuts during refactoring. Keep blocking I/O off the GPUI executor; move only event data across the thread boundary.

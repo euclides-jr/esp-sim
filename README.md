@@ -89,9 +89,16 @@ VCC→3V3 and GND→GND, then SCLK, MOSI, CS and DC to any GPIOs. RST is optiona
 module pulls it up). BL must be driven high: the module pulls it low, so an unwired
 backlight stays dark.
 
+For touch, wire TP_SDA and TP_SCL to two more GPIOs; TP_INT and TP_RST are optional, and
+TP_RST may share the panel's RST. While firmware runs, the mouse is then a finger on the
+glass: click to tap, hold, or drag. When stopped, or without these wires, dragging the glass
+moves the part. The GT911 controller has address 0x5D if firmware holds TP_INT low when the
+reset ends, or if TP_INT or TP_RST is not wired, and 0x14 if TP_INT is high. It knows one
+finger and no gestures; see `parts/gt911`.
+
 `examples/s3-lcd-demo` runs a small Slint stopwatch (`ui/app.slint`) through the
-`mipidsi` driver on a XIAO ESP32S3 and includes a wired circuit (BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10, push button D9→GND). Hold the
-canvas button with the left mouse button; right-click latches it down. A press starts
+`mipidsi` driver on a XIAO ESP32S3 and includes a wired circuit (BL=D0, CS=D1, RST=D2, DC=D3, SCLK=D8, MOSI=D10, TP_SDA=D4, TP_SCL=D5, TP_INT=D7, TP_RST=D2, push button D9→GND). Press the button on its
+screen, or hold the canvas button with the left mouse button; right-click latches that one down. A press starts
 or stops the stopwatch and a one-second hold resets it. Building it needs Espressif's Rust
 toolchain (`espup install`):
 
@@ -114,9 +121,9 @@ instead (`src/ticker.rs`); `test-card` does not.
 
 As on the real panel, firmware must select BGR order and inverted colors, and flip
 horizontally (MADCTL MX, or SS in register B6h after unlocking it); otherwise colors
-or orientation look wrong. Touch (GT911), display readback, hardware scrolling,
+or orientation look wrong. Display readback, hardware scrolling,
 partial/idle modes, and gamma are not simulated. `cargo run --bin lcd_probe` checks the picture end to end using the
-example's second binary, `test-card`.
+example's second binary, `test-card`, and `cargo run --bin touch_probe` checks touch with the stopwatch.
 
 Several LCDs can share every signal except CS, which each needs for itself. The third
 binary, `four-displays`, drives two LCDs and two OLEDs at once; `cargo run --bin
@@ -133,7 +140,7 @@ cd four-displays
 
 Select an LCD or OLED and press `R`, or click "Rotate" in the properties, to turn it a
 quarter clockwise. This turns the module as if by hand: pins, wires, and picture turn
-together, and a running simulation goes on. Firmware for a landscape screen therefore has
+together, and a running simulation goes on. Touch follows the picture. Firmware for a landscape screen therefore has
 to draw in landscape itself, as on hardware. The angle is saved with the circuit.
 
 ## ADS1115 external ADC

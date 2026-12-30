@@ -462,6 +462,7 @@ impl Simulator for EspEmulator {
             adcs: vec![],
             switches: vec![],
             modules: vec![],
+            touches: vec![],
             ..wiring.clone()
         };
         if wiring == self.wiring {

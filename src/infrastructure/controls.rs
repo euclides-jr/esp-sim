@@ -18,12 +18,14 @@ use std::{
 
 /// How often to look at what parts show.
 const POLL_INTERVAL: Duration = Duration::from_millis(33);
+/// How the input starts that moves a finger.
+const MOVE: &str = "move:";
 
 pub(super) enum Command {
     /// A value to give a part: its name, what to set, and to what.
     Set(String, &'static str, f32),
     /// An interaction, by its name in the part.
-    Input(String, &'static str),
+    Input(String, String),
     /// Puts parts in and takes them out, by these commands. These are watched from then on.
     Replug(Vec<String>, Vec<Watched>),
 }
@@ -66,11 +68,14 @@ impl Controls {
     /// False if the circuit has no such part.
     pub(super) fn operate(&self, id: &str, action: Action) -> bool {
         let input = match action {
-            Action::Turn { clockwise: true } => "cw",
-            Action::Turn { clockwise: false } => "ccw",
-            Action::Press => "press",
-            Action::Release => "release",
-            Action::Key(key) => key,
+            Action::Turn { clockwise: true } => "cw".into(),
+            Action::Turn { clockwise: false } => "ccw".into(),
+            Action::Press => "press".into(),
+            Action::Release => "release".into(),
+            Action::Key(key) => key.into(),
+            Action::Touch(x, y) => format!("down:{x},{y}"),
+            Action::Drag(x, y) => format!("{MOVE}{x},{y}"),
+            Action::Lift => "up".into(),
         };
         self.names.get(id).is_some_and(|name| {
             let command = Command::Input(name.clone(), input);
@@ -138,7 +143,8 @@ pub(super) fn serve(
     }
 }
 /// The commands as text, and the parts to watch if that changes. Only the latest value of
-/// each setting matters, but every interaction does, in order.
+/// each setting matters, and the latest place of a finger that moves, but every other
+/// interaction does, in order.
 fn lines(commands: impl Iterator<Item = Command>) -> (Vec<String>, Option<Vec<Watched>>) {
     fn settle(latest: &mut HashMap<(String, &str), f32>, lines: &mut Vec<String>) {
         lines.extend(
@@ -157,6 +163,10 @@ fn lines(commands: impl Iterator<Item = Command>) -> (Vec<String>, Option<Vec<Wa
             }
             Command::Input(name, input) => {
                 settle(&mut latest, &mut lines);
+                let moves = format!("part {name} input {MOVE}");
+                if input.starts_with(MOVE) {
+                    lines.pop_if(|last| last.starts_with(&moves));
+                }
                 lines.push(format!("part {name} input {input}"));
             }
             Command::Replug(changes, parts) => {
@@ -245,7 +255,7 @@ mod tests {
     #[test]
     fn settings_are_merged_and_interactions_are_not() {
         let set = |value| Command::Set("knob0".into(), "position", value);
-        let click = || Command::Input("module0".into(), "cw");
+        let click = || Command::Input("module0".into(), "cw".into());
         let replug = || Command::Replug(vec!["part knob0 remove".into()], vec![]);
         let commands = [set(1.), set(2.5), click(), click(), replug(), set(3.)];
         let (lines, watched) = lines(commands.into_iter());
@@ -260,5 +270,16 @@ mod tests {
             ]
         );
         assert!(watched.is_some());
+    }
+    #[test]
+    fn a_finger_skips_places_it_has_left() {
+        let input = |input: &str| Command::Input("lcd".into(), input.into());
+        let inputs = ["down:1,1", "move:2,2", "move:3,3", "up", "down:4,4"];
+        let (lines, _) = lines(inputs.into_iter().map(input));
+        let expected = ["down:1,1", "move:3,3", "up", "down:4,4"];
+        assert_eq!(
+            lines,
+            expected.map(|input| format!("part lcd input {input}"))
+        );
     }
 }

@@ -6,16 +6,16 @@
       "id": "board",
       "kind": "xiao-esp32s3",
       "position": [
-        50,
-        50
+        40,
+        70
       ]
     },
     {
       "id": "lcd",
       "kind": "waveshare-3.5-rpi-lcd-f",
       "position": [
-        530,
-        30
+        440,
+        50
       ]
     },
     {
@@ -23,7 +23,7 @@
       "kind": "button",
       "position": [
         170,
-        460
+        510
       ]
     }
   ],
@@ -126,6 +126,46 @@
       "to": {
         "component": "board",
         "pin": "GND"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd",
+        "pin": "TP_SDA"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO5"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd",
+        "pin": "TP_SCL"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO6"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd",
+        "pin": "TP_INT"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO44"
+      }
+    },
+    {
+      "from": {
+        "component": "lcd",
+        "pin": "TP_RST"
+      },
+      "to": {
+        "component": "board",
+        "pin": "GPIO3"
       }
     }
   ]

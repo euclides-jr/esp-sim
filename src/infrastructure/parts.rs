@@ -184,6 +184,21 @@ impl Parts {
                 }),
             );
         }
+        for touch in &wiring.touches {
+            let name = part_name(&touch.id);
+            let (scl, sda) = board.bus(&touch.bus, &name);
+            let mut pins = serde_json::json!({ "SCL": scl, "SDA": sda });
+            for (pin, gpio) in [("INT", touch.int), ("RST", touch.rst)] {
+                if let Some(gpio) = gpio {
+                    pins[pin] = gpio.into();
+                }
+            }
+            board.parts.insert(
+                name.clone(),
+                serde_json::json!({ "module": modules.join("gt911.wasm"), "pins": pins }),
+            );
+            names.insert(touch.id.clone(), name);
+        }
         let mut watched = vec![];
         for route in &wiring.modules {
             let name = part_name(&route.id);

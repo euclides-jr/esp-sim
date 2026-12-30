@@ -26,11 +26,19 @@ struct ComponentDrag {
     pointer: gpui::Point<gpui::Pixels>,
     recorded: bool,
 }
+/// A finger, moved by the mouse, on an LCD.
+struct Finger {
+    lcd: String,
+    glass: gpui::Bounds<gpui::Pixels>,
+    pixel: (u16, u16),
+}
 /// What an LCD shows, and the texture made of it.
 struct LcdPicture {
     frame: Vec<u8>,
     rotation: Rotation,
     image: std::sync::Arc<gpui::RenderImage>,
+    /// It may have a texture, which has to be released.
+    drawn: bool,
 }
 impl LcdPicture {
     fn new(frame: Vec<u8>, rotation: Rotation) -> Option<Self> {
@@ -39,6 +47,7 @@ impl LcdPicture {
             frame,
             rotation,
             image,
+            drawn: false,
         })
     }
 }
@@ -63,6 +72,7 @@ pub struct Studio {
     /// Knob positions in percent, and the knob being turned by the mouse.
     knobs: std::collections::HashMap<String, f32>,
     held_knob: Option<(String, gpui::Point<gpui::Pixels>)>,
+    finger: Option<Finger>,
     layout: Layout,
     wires: wires::WireCache,
     history: history::LayoutHistory,
@@ -77,6 +87,8 @@ pub struct Studio {
     slowdown: u32,
     displays: std::collections::HashMap<String, Vec<u8>>,
     lcds: std::collections::HashMap<String, LcdPicture>,
+    /// Pictures that were drawn, but no longer are.
+    old_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     status: String,
     serial: serial_log::SerialLog,
 }
@@ -125,6 +137,7 @@ impl Studio {
             held_button: None,
             knobs: Default::default(),
             held_knob: None,
+            finger: None,
             zoom: 1.,
             pan: (0., 0.),
             selected: "board".into(),
@@ -134,6 +147,7 @@ impl Studio {
             slowdown: 1,
             displays: Default::default(),
             lcds: Default::default(),
+            old_pictures: vec![],
             status: "Ready".into(),
             serial: serial_log::SerialLog::new(serial),
         };
@@ -200,6 +214,7 @@ impl Studio {
             self.pan_pointer = None;
         }
         self.drag_knob(event, cx);
+        self.drag_finger(event);
         self.drag_component(event, cx);
     }
     fn drag_component(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
@@ -331,6 +346,61 @@ impl Studio {
             // Say it once, not for every step of a drag.
             self.held_knob = None;
             cx.notify();
+        }
+    }
+    /// Puts a finger on the glass of an LCD. False if nothing there feels it, because its
+    /// touch controller is not wired or nothing runs.
+    fn touch(
+        &mut self,
+        id: &str,
+        glass: gpui::Bounds<gpui::Pixels>,
+        pointer: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let pixel = self.lcd_pixel(id, glass, pointer);
+        let touched = (self.simulator)
+            .operate(id, Action::Touch(pixel.0, pixel.1))
+            .is_ok();
+        if touched {
+            self.selected = id.into();
+            self.drag = None;
+            self.finger = Some(Finger {
+                lcd: id.into(),
+                glass,
+                pixel,
+            });
+            cx.notify();
+        }
+        touched
+    }
+    fn lcd_pixel(
+        &self,
+        id: &str,
+        glass: gpui::Bounds<gpui::Pixels>,
+        pointer: gpui::Point<gpui::Pixels>,
+    ) -> (u16, u16) {
+        let place = pointer - glass.origin;
+        let place = (place.x / glass.size.width, place.y / glass.size.height);
+        part_shape::lcd_pixel(place, self.layout.rotation(id))
+    }
+    /// A finger that leaves the glass stays at its edge until it is lifted.
+    fn drag_finger(&mut self, event: &gpui::MouseMoveEvent) {
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            self.lift_finger();
+        }
+        let Some(finger) = &self.finger else {
+            return;
+        };
+        let pixel = self.lcd_pixel(&finger.lcd, finger.glass, event.position);
+        if pixel != finger.pixel {
+            // An LCD that is no longer wired feels nothing, which needs no message.
+            let _ = (self.simulator).operate(&finger.lcd, Action::Drag(pixel.0, pixel.1));
+            self.finger = self.finger.take().map(|finger| Finger { pixel, ..finger });
+        }
+    }
+    fn lift_finger(&mut self) {
+        if let Some(finger) = self.finger.take() {
+            let _ = self.simulator.operate(&finger.lcd, Action::Lift);
         }
     }
     fn hold_button(&mut self, id: String, cx: &mut Context<Self>) {
@@ -627,7 +697,7 @@ impl Studio {
         };
         self.leds.clear();
         self.shown.clear();
-        self.clear_displays(cx);
+        self.clear_displays();
         let rx = match self.simulator.start(&self.firmware, wiring) {
             Ok(rx) => rx,
             Err(e) => {
@@ -675,7 +745,7 @@ impl Studio {
             self.status = format!("Paused at {:.3} s", at.as_secs_f64());
         }
         if let Some((id, frame)) = event.display {
-            self.show_frame(id, frame, cx);
+            self.show_frame(id, frame);
         }
         if let Some((id, shown)) = event.shown {
             self.shown.insert(id, shown);
@@ -690,7 +760,7 @@ impl Studio {
             self.fail(reason, cx);
         }
     }
-    fn show_frame(&mut self, id: String, frame: Vec<u8>, cx: &mut Context<Self>) {
+    fn show_frame(&mut self, id: String, frame: Vec<u8>) {
         let is_lcd = self
             .layout
             .components
@@ -700,29 +770,49 @@ impl Studio {
             self.displays.insert(id, frame);
         } else if let Some(lcd) = LcdPicture::new(frame, self.layout.rotation(&id)) {
             // Each frame is a new texture, so release the one it replaces.
-            if let Some(old) = self.lcds.insert(id, lcd) {
-                cx.drop_image(old.image, None);
-            }
+            let old = self.lcds.insert(id, lcd);
+            self.retire(old);
         }
     }
-    fn clear_displays(&mut self, cx: &mut Context<Self>) {
+    fn clear_displays(&mut self) {
         self.displays.clear();
-        for (_, lcd) in self.lcds.drain() {
-            cx.drop_image(lcd.image, None);
+        let lcds = std::mem::take(&mut self.lcds);
+        self.retire(lcds.into_values());
+    }
+    fn retire(&mut self, pictures: impl IntoIterator<Item = LcdPicture>) {
+        let drawn = pictures.into_iter().filter(|picture| picture.drawn);
+        self.old_pictures.extend(drawn.map(|picture| picture.image));
+    }
+    /// Releases the textures of old pictures. GPUI panics if one is released before it was
+    /// uploaded, which happens when a frame is presented. As a key press has GPUI draw
+    /// without presenting, only the end of the next frame is late enough.
+    fn release_old_pictures(&mut self, window: &gpui::Window) {
+        if self.old_pictures.is_empty() {
+            return;
         }
+        let pictures = std::mem::take(&mut self.old_pictures);
+        // These calls come before a frame is presented, so wait for the one after it.
+        window.on_next_frame(|window, _| {
+            window.on_next_frame(|window, _| {
+                for picture in pictures {
+                    let _ = window.drop_image(picture);
+                }
+            });
+        });
     }
     /// Firmware may not draw again after its LCD was turned, so turn the last picture.
-    fn turn_pictures(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    fn turn_pictures(&mut self) {
+        let mut replaced = vec![];
         for (id, lcd) in &mut self.lcds {
             let rotation = self.layout.rotation(id);
             if lcd.rotation == rotation {
                 continue;
             }
             if let Some(turned) = LcdPicture::new(std::mem::take(&mut lcd.frame), rotation) {
-                let old = std::mem::replace(lcd, turned);
-                cx.drop_image(old.image, Some(window));
+                replaced.push(std::mem::replace(lcd, turned));
             }
         }
+        self.retire(replaced);
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -731,9 +821,10 @@ impl Studio {
         self.paused = false;
         self.pressed.clear();
         self.held_button = None;
+        self.finger = None;
         self.leds.clear();
         self.shown.clear();
-        self.clear_displays(cx);
+        self.clear_displays();
         self.status = "Stopped".into();
         cx.notify();
     }

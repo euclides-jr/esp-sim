@@ -1,0 +1,24 @@
+# A virtual part: a GT911 touch controller on I2C, compiled to a WebAssembly module
+# that esp-emu loads. README.md says what it models and how to build it.
+#
+# Its own workspace, so that its dependencies stay out of the app's.
+[workspace]
+
+[package]
+name = "gt911"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Espressif's part SDK is not on crates.io. Use the version of the oldest esp-emu
+# supported (MIN_VERSION in src/infrastructure/emulator.rs).
+esp-part = { git = "https://github.com/espressif/esp-emulator", tag = "v1.7.0" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

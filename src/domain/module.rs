@@ -1,4 +1,4 @@
-//! Parts that are wired by their signal pins alone, and what one does with them.
+//! What one does with parts, and what parts show.
 
 /// Something the user does to a part.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,6 +11,12 @@ pub enum Action {
     Release,
     /// A key of an infrared remote, by its name in `REMOTE_KEYS`.
     Key(&'static str),
+    /// A finger put on a touch panel, at this pixel.
+    Touch(u16, u16),
+    /// The finger moved to this pixel.
+    Drag(u16, u16),
+    /// The finger taken off.
+    Lift,
 }
 /// What a part shows of its state.
 #[derive(Clone, Debug, PartialEq)]

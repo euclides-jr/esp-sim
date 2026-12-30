@@ -336,27 +336,50 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                             }))
                     })),
             ),
-        PartKind::WaveshareLcd35F => body(studio, part, 0x14181d, cx)
-            .child(
-                over_glass(div().absolute(), part, z)
-                    .bg(rgb(0x000000))
-                    .children(
-                        studio
-                            .lcds
-                            .get(&part.id)
-                            .map(|lcd| gpui::img(lcd.image.clone()).size_full()),
-                    ),
-            )
-            .child(caption(
-                "Waveshare 3.5 LCD (F)",
-                part_shape::caption_top(part),
-                z,
-            ))
-            .child(note(
-                "ST7796S · 320×480",
-                part_shape::caption_top(part) + 22.,
-                z,
-            )),
+        PartKind::WaveshareLcd35F => {
+            let id = part.id.clone();
+            // Where the glass is in the window, known once it is laid out.
+            let glass = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+            let measured = glass.clone();
+            body(studio, part, 0x14181d, cx)
+                .child(
+                    over_glass(div().absolute(), part, z)
+                        .bg(rgb(0x000000))
+                        .children(
+                            studio
+                                .lcds
+                                .get(&part.id)
+                                .map(|lcd| gpui::img(lcd.image.clone()).size_full()),
+                        )
+                        .child(
+                            gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
+                                .absolute()
+                                // Not below the picture.
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                        )
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                                // Glass that cannot feel a touch drags the part instead.
+                                if v.touch(&id, glass.get(), e.position, cx) {
+                                    cx.stop_propagation();
+                                }
+                            }),
+                        ),
+                )
+                .child(caption(
+                    "Waveshare 3.5 LCD (F)",
+                    part_shape::caption_top(part),
+                    z,
+                ))
+                .child(note(
+                    "ST7796S · GT911 · 320×480",
+                    part_shape::caption_top(part) + 22.,
+                    z,
+                ))
+        }
     }
     .into_any_element()
 }

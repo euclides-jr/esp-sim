@@ -13,6 +13,8 @@ export component App inherits Window {
     in property <int> tenths;
     in property <bool> running;
     in property <bool> pressed;
+    /// A finger is on the button.
+    out property <bool> touched: area.pressed;
     in property <int> presses;
     in property <int> free-heap-kb;
     property <int> seconds: floor(root.tenths / 10);
@@ -69,6 +71,7 @@ export component App inherits Window {
         border-radius: 12px;
         background: root.pressed ? #35c2a5 : #2b3647;
         animate background { duration: 120ms; }
+        area := TouchArea { }
         Text {
             y: 9px;
             text: root.running ? "Press to stop" : "Press to start";

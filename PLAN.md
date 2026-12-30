@@ -133,6 +133,8 @@ Parts that need only their signal pins (servo, encoder, DHT22, LED strip, infrar
 
 Every SHT31 is Espressif's `sht31.wasm`, so that it also works behind a TCA9548A (`tca9548a.wasm`). `I2cBus` in the domain says whether a part is on the board's bus or behind a switch channel, and each channel in use becomes two part-only nets. `cargo run --bin switch_probe` checks two sensors at one address with `examples/c6-switch-demo`.
 
+Touch of the LCD (F) is our own part, `parts/gt911`, written to Espressif's guide because esp-emu has none for this chip. New chips and modules should be made this way: the model is tested without the emulator, and works in any board file. `TouchRoute` in the domain is the LCD's second connection, beside its SPI route on the co-simulation socket. `Studio::touch` turns the pointer into a pixel, back through the display's rotation, and `controls.rs` skips places a moving finger has already left. `cargo run --bin touch_probe` checks it with `examples/s3-lcd-demo`.
+
 The next parts to add this way are listed under [Remaining steps](#remaining-steps).
 
 ## SSD1306 OLED integration
@@ -188,7 +190,7 @@ Smaller known gaps:
 - Wires cannot be bent by hand.
 - LEDs, buttons, OLEDs, LCDs, and parts wired to one another (a knob on an ADS1115, anything behind an I2C switch) still need a new start when they change. The first four share the co-simulation connection, which esp-emu would let register again.
 - The title bar has no minimize or close button, and only GNOME has been tested.
-- LCD touch (GT911), readback, and hardware scrolling are not simulated.
+- LCD readback and hardware scrolling are not simulated. Touch has one finger, no gestures, and ignores the configuration firmware writes; its coordinates have not been compared with a physical module in every orientation.
 - The SHT31 has no ADDR pin, so it is always at 0x44. OLEDs and further switches do not work behind an I2C switch.
 - Knob positions, sensor readings, and 3V3 on an ADS1115 input reach the parts just after the start, so firmware that reads at once can see a default value first.
 - An ADS1115 input cannot measure a GPIO output, a button, or a resistor divider.

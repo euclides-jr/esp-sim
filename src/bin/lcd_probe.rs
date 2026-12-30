@@ -40,7 +40,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         infrastructure::layout_store::JsonLayoutStore(example.join("circuit.json")).load()?;
     // The circuit itself runs the Slint app; the test card is wired the same way.
     let firmware = example.join("target/test-card.bin");
-    let mut backend = infrastructure::emulator::EspEmulator::default();
+    let mut backend = infrastructure::emulator::EspEmulator::new(
+        infrastructure::resources::Resources::discover()
+            .assets
+            .join("parts"),
+    );
     let events = backend.start(&firmware, project.layout.wiring()?)?;
     let start = Instant::now();
     let (mut frames, mut drawn, mut matched_at) = (0, false, None);

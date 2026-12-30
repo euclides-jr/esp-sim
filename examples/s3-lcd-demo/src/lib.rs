@@ -4,3 +4,4 @@
 pub mod lcd;
 pub mod stopwatch;
 pub mod ticker;
+pub mod touch;
