@@ -27,6 +27,17 @@ impl Light {
     }
 }
 
+/// Shows a picture with a backlight this bright.
+pub fn dim(picture: &mut [u8], brightness: f32) {
+    if brightness < 1. {
+        let dimmed: [u8; 256] =
+            std::array::from_fn(|value| (value as f32 * brightness).round() as u8);
+        for value in picture {
+            *value = dimmed[usize::from(*value)];
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

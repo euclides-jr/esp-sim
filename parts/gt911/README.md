@@ -17,9 +17,11 @@ It works in any esp-emu board file, not only in this app:
 As on the real chip, INT chooses the address when RST goes high: low is 0x5D, high is 0x14.
 A pin that nothing drives reads high. Without a reset, or without INT, it is 0x5D.
 
+The panel has 320×480 pixels unless `"params": { "width": "720", "height": "1280" }` says otherwise.
+
 | Input | |
 |---|---|
-| `down:X,Y` | puts a finger on the 320×480 panel |
+| `down:X,Y` | puts a finger on the panel |
 | `move:X,Y` | moves it |
 | `up` | lifts it |
 

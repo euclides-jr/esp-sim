@@ -28,9 +28,9 @@ const FIRST_POINT: u16 = 0x814F;
 /// In the status register, above the number of fingers.
 const READY: u8 = 0x80;
 
-/// The panel the controller is bonded to.
-const WIDTH: u16 = 320;
-const HEIGHT: u16 = 480;
+/// The width and height of the panel the controller is bonded to, unless the board says
+/// otherwise with the params `width` and `height`.
+const PANEL: (u16, u16) = (320, 480);
 const MAX_FINGERS: u8 = 5;
 /// The contact area reported for a finger.
 const FINGER_SIZE: u16 = 30;
@@ -39,6 +39,7 @@ const MEASURE_NS: u64 = 10_000_000;
 const INT_LOW_NS: u32 = 1_000_000;
 
 struct Gt911 {
+    panel: (u16, u16),
     scl: Option<u32>,
     sda: Option<u32>,
     int: Option<u32>,
@@ -58,6 +59,7 @@ struct Gt911 {
 impl Default for Gt911 {
     fn default() -> Self {
         Self {
+            panel: PANEL,
             scl: None,
             sda: None,
             int: None,
@@ -65,7 +67,7 @@ impl Default for Gt911 {
             address: ADDRESSES[0],
             in_reset: false,
             register: 0,
-            memory: power_on_memory(),
+            memory: power_on_memory(PANEL),
             finger: None,
             lifting: false,
             reported: false,
@@ -82,6 +84,19 @@ impl Device for Gt911 {
         let pin = |name: &str| config.pins.get(name).copied();
         (self.scl, self.sda) = (pin(SCL), pin(SDA));
         (self.int, self.rst) = (pin(INT), pin(RST));
+        let size = |name: &str| {
+            config
+                .params
+                .get(name)?
+                .parse()
+                .ok()
+                .filter(|size| *size > 0)
+        };
+        self.panel = (
+            size("width").unwrap_or(PANEL.0),
+            size("height").unwrap_or(PANEL.1),
+        );
+        self.memory = power_on_memory(self.panel);
     }
 
     /// Both addresses, because firmware can choose either while it runs.
@@ -117,7 +132,7 @@ impl Device for Gt911 {
         };
         let in_reset = is_low(self.rst);
         if in_reset && !self.in_reset {
-            self.memory = power_on_memory();
+            self.memory = power_on_memory(self.panel);
             self.reported = false;
         }
         if self.in_reset && !in_reset {
@@ -178,7 +193,7 @@ impl Device for Gt911 {
         let (kind, at) = name.split_once(':').unwrap_or((name, ""));
         let point = at.split_once(',').and_then(|(x, y)| {
             let (x, y) = (x.trim().parse::<u16>().ok()?, y.trim().parse::<u16>().ok()?);
-            Some((x.min(WIDTH - 1), y.min(HEIGHT - 1)))
+            Some((x.min(self.panel.0 - 1), y.min(self.panel.1 - 1)))
         });
         match (kind, point) {
             ("down", Some(_)) => (self.finger, self.lifting) = (point, false),
@@ -234,10 +249,10 @@ fn put(memory: &mut [u8; REGISTERS], register: u16, bytes: &[u8]) {
     let at = usize::from(register - FIRST_REGISTER);
     memory[at..at + bytes.len()].copy_from_slice(bytes);
 }
-fn power_on_memory() -> [u8; REGISTERS] {
+fn power_on_memory((width, height): (u16, u16)) -> [u8; REGISTERS] {
     let mut memory = [0; REGISTERS];
-    let [w0, w1] = WIDTH.to_le_bytes();
-    let [h0, h1] = HEIGHT.to_le_bytes();
+    let [w0, w1] = width.to_le_bytes();
+    let [h0, h1] = height.to_le_bytes();
     // Version, output size, and how many fingers are reported.
     put(&mut memory, CONFIG, &[b'A', w0, w1, h0, h1, MAX_FINGERS]);
     let sum = (CONFIG..CONFIG_CHECKSUM)
@@ -314,6 +329,21 @@ mod tests {
             config.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
             0
         );
+    }
+    #[test]
+    fn the_board_can_name_another_panel() {
+        let mut part = part();
+        part.configure(&PartConfig {
+            params: [("width", "720"), ("height", "1280")]
+                .map(|(name, size)| (name.to_string(), size.to_string()))
+                .into(),
+            ..Default::default()
+        });
+        let config = transfer(&mut part, 0x5D, &[0x80, 0x48], 4).unwrap();
+        assert_eq!(config, [0xD0, 0x02, 0x00, 0x05]);
+        part.on_input("down:900,1279");
+        part.poll(0);
+        assert_eq!(report(&mut part), (READY | 1, 719, 1279));
     }
     #[test]
     fn int_chooses_the_address_when_reset_ends() {

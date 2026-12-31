@@ -6,7 +6,7 @@ use crate::{
     application::SimulationEvent,
     domain::{
         SpiDisplayRoute,
-        light::Light,
+        light::{Light, dim},
         st77xx::{St77xx, WAVESHARE_35_LCD_F},
     },
 };
@@ -161,13 +161,7 @@ impl Lcd {
         self.dirty = false;
         self.shown = Instant::now();
         let mut frame = self.controller.frame();
-        if self.lit < 1. {
-            let dimmed: [u8; 256] =
-                std::array::from_fn(|value| (value as f32 * self.lit).round() as u8);
-            for value in &mut frame {
-                *value = dimmed[usize::from(*value)];
-            }
-        }
+        dim(&mut frame, self.lit);
         // Show a backlight that got darker in the next frame.
         let brightness = self.backlight.brightness();
         self.dirty |= self.lit != brightness;

@@ -22,6 +22,18 @@ Unmodified files from Espressif's
 | `tca9548a.wasm` | 8-channel I2C switch | [examples/parts/tca9548a](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/tca9548a) | `3db7a771e24dfbb67a9f64d547d40feae8b4f65f8ba40a1e42003fe2ff4a52dc` |
 | `potentiometer.wasm` | knob on an ADC pin | [examples/parts/potentiometer](https://github.com/espressif/esp-emulator/tree/v1.7.0/examples/parts/potentiometer) | `255623d2e233f18f3aa7cfa206e0811bdb98c2e740929a8f86c3ffcaea2b3a93` |
 
+## ESP32-C6 firmware
+
+Not a part: what the ESP32-C6 on the ESP32-P4 board runs, for its Wi-Fi. Espressif's
+[ESP-Hosted 2.13.1](https://github.com/espressif/esp-hosted-mcu/tree/v2.13.1/slave), Apache-2.0,
+unmodified and with its default settings, built with ESP-IDF 5.5.2, whose Wi-Fi libraries are
+closed source. `scripts/build-coprocessor.sh` builds it again; the checksums then differ.
+
+| File | Contents | SHA-256 |
+|---|---|---|
+| `esp-hosted-c6.bin` | merged flash image | `4b736b137cd49985a5fae7726ebbfd58b1acdb008e92128b52f12ec6c8435d95` |
+| `esp-hosted-c6.elf` | its symbols, which esp-emu needs | `320a4dfa56c7e2b23725789ab7178e973bcf91b384e2762b113c3fce54cbd511` |
+
 ## Our own
 
 Written with Espressif's part SDK (`esp-part` 1.7.0, Apache-2.0), which is compiled in. After a
@@ -29,4 +41,4 @@ change, run `scripts/build-parts.sh` and update the checksum it prints.
 
 | File | Part | Source | SHA-256 |
 |---|---|---|---|
-| `gt911.wasm` | touch controller on I2C | `parts/gt911` | `8a05c6e3c4705e7cb8d72ff52800ef79727608dcf48a40961dd08b8051683d4f` |
+| `gt911.wasm` | touch controller on I2C | `parts/gt911` | `2f428ad48066b77662212d406a8d5754dba175106f0309db82e50e866601dc6a` |

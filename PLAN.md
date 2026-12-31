@@ -187,6 +187,8 @@ The rest is what is below and the smaller gaps. The sections under "Next develop
 Smaller known gaps:
 
 - On the ESP32-S3, P4, and S31 only GPIO, buttons, LEDs, I2C (SHT31), and attaching knobs to every ADC pin are tested, in the emulator only; on the S3 also LCDs, OLEDs, and PWM (`examples/s3-lcd-demo`). The other parts are untested there, and no firmware reads the ADC. LCDs are no longer tested on the C6.
+- The DSI panel ignores mirroring (MADCTL), and has only been compared with its driver, not with a photo of the glass. `dsi_probe` needs the p4-dev-kit project, because published esp-hal firmware with interrupts does not run on the P4 in esp-emu 1.7.0.
+- Only the Waveshare P4 board has Wi-Fi (`coprocessor.rs`), tested with the p4-dev-kit project alone (`wifi_probe`). The Function EV board has the same ESP32-C6 on the same pins, but not here yet. Pausing holds the P4 and not the C6, so connections may time out. Bluetooth is untested.
 - The P4 and S31 boards are drawn without artwork and without their 5 V pins.
 - The ES8311's microphone hears only silence or a tone; esp-emu could feed it a WAV file (`--part-wav-in`). Sound is played on Linux only, and only at the first sample rate firmware uses, which is all esp-emu records. An amplifier's SD pin wired to 3V3 or GND counts as open. `examples/s3-audio-demo` has not run on hardware.
 - The DFR1154 has only its connectors, BOOT, LED, and amplifier pins. Its light sensor (LTR-308 on GPIO8/9) does not answer, and there is no 5 V supply to wire an LCD to.

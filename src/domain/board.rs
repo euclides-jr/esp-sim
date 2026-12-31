@@ -6,6 +6,7 @@ pub enum Board {
     XiaoEsp32C6,
     XiaoEsp32S3,
     Esp32P4FunctionEv,
+    WaveshareP4Wifi6,
     Esp32S31FunctionCore,
     Dfr1154,
 }
@@ -14,10 +15,11 @@ const XIAO_LABELS: [&str; 13] = [
     "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "GND", "3V3",
 ];
 impl Board {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::XiaoEsp32C6,
         Self::XiaoEsp32S3,
         Self::Esp32P4FunctionEv,
+        Self::WaveshareP4Wifi6,
         Self::Esp32S31FunctionCore,
         Self::Dfr1154,
     ];
@@ -26,6 +28,7 @@ impl Board {
             Self::XiaoEsp32C6 => "XIAO ESP32C6",
             Self::XiaoEsp32S3 => "XIAO ESP32S3",
             Self::Esp32P4FunctionEv => "ESP32-P4 Function EV",
+            Self::WaveshareP4Wifi6 => "Waveshare P4-WIFI6",
             Self::Esp32S31FunctionCore => "ESP32-S31 CoreBoard-1",
             Self::Dfr1154 => "DFRobot DFR1154",
         }
@@ -34,7 +37,7 @@ impl Board {
         match self {
             Self::XiaoEsp32C6 => "ESP32-C6",
             Self::XiaoEsp32S3 | Self::Dfr1154 => "ESP32-S3",
-            Self::Esp32P4FunctionEv => "ESP32-P4",
+            Self::Esp32P4FunctionEv | Self::WaveshareP4Wifi6 => "ESP32-P4",
             Self::Esp32S31FunctionCore => "ESP32-S31",
         }
     }
@@ -53,13 +56,24 @@ impl Board {
                 "GPIO1", "GPIO2", "GPIO3", "GPIO4", "GPIO5", "GPIO6", "GPIO43", "GPIO44", "GPIO7",
                 "GPIO8", "GPIO9", "GND", "3V3",
             ],
-            // Header J1 without the pins that need a resistor moved: GPIO0, GPIO1, and GPIO45.
+            // Header J1 and the DSI connector, without the pins that need a resistor moved: GPIO0, GPIO1, and GPIO45.
             // https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32p4/esp32-p4-function-ev-board/user_guide.html
             Self::Esp32P4FunctionEv => &[
                 "3V3", "GPIO7", "GPIO8", "GPIO23", "GPIO21", "GPIO20", "GPIO6", "GPIO3", "GPIO2",
                 "GPIO33", "GPIO26", "GPIO48", "GPIO53", "GPIO47", // The right side.
                 "GND", "GPIO37", "GPIO38", "GPIO22", "GPIO5", "GPIO4", "GPIO36", "GPIO32",
-                "GPIO54", "GPIO46", "GPIO27",
+                "GPIO54", "GPIO46", "GPIO27", "DSI",
+            ],
+            // The header and the DISPLAY connector, then the pins of the audio codec, which
+            // are not on the header. Its amplifier is on GPIO53.
+            // https://www.waveshare.com/wiki/ESP32-P4-WIFI6-DEV-KIT
+            Self::WaveshareP4Wifi6 => &[
+                "DSI", "3V3", "GPIO7", "GPIO8", "GPIO23", "GPIO21", "GPIO20", "GPIO6", "GPIO3",
+                "GPIO2", "GPIO0", "GPIO24", "GPIO33", "GPIO26", "GPIO48", "GPIO53",
+                "GPIO47", // The right side.
+                "GND", "GPIO37", "GPIO38", "GPIO22", "GPIO5", "GPIO4", "GPIO1", "GPIO36", "GPIO32",
+                "GPIO25", "GPIO54", "GPIO46", "GPIO27", "GPIO45", "GPIO13", "GPIO12", "GPIO10",
+                "GPIO9", "GPIO11",
             ],
             // Header J2.
             // https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp32-s31-function-coreboard-1/user_guide.html
@@ -90,6 +104,7 @@ impl Board {
         match self {
             Self::XiaoEsp32C6 | Self::XiaoEsp32S3 => 7,
             Self::Esp32P4FunctionEv => 14,
+            Self::WaveshareP4Wifi6 => 17,
             Self::Esp32S31FunctionCore => 16,
             Self::Dfr1154 => 9,
         }
@@ -100,7 +115,11 @@ impl Board {
     }
     /// Whether its USB connector is the chip's own serial port instead of UART0.
     pub fn logs_over_usb(self) -> bool {
-        self == Self::Dfr1154
+        matches!(self, Self::Dfr1154 | Self::WaveshareP4Wifi6)
+    }
+    /// The GPIO that resets its ESP32-C6, if that gives the board its Wi-Fi over SDIO.
+    pub fn wifi_reset(self) -> Option<u8> {
+        (self == Self::WaveshareP4Wifi6).then_some(54)
     }
     /// What the board has printed next to a pin, if that is not its GPIO.
     pub fn label(self, pin: &str) -> Option<&'static str> {
@@ -116,6 +135,21 @@ impl Board {
                 _ => None,
             };
         }
+        if self == Self::WaveshareP4Wifi6 {
+            return match pin {
+                "GPIO7" => Some("SDA"),
+                "GPIO8" => Some("SCL"),
+                "GPIO37" => Some("TXD"),
+                "GPIO38" => Some("RXD"),
+                "GPIO53" => Some("PA"),
+                "GPIO13" => Some("MCLK"),
+                "GPIO12" => Some("SCLK"),
+                "GPIO10" => Some("LRCK"),
+                "GPIO9" => Some("DSDIN"),
+                "GPIO11" => Some("ASDOUT"),
+                _ => None,
+            };
+        }
         if !self.is_xiao() {
             return None;
         }
@@ -127,7 +161,9 @@ impl Board {
         match self {
             Self::XiaoEsp32C6 => gpio <= 6,
             Self::XiaoEsp32S3 | Self::Dfr1154 => (1..=20).contains(&gpio),
-            Self::Esp32P4FunctionEv => (16..=23).contains(&gpio) || (49..=54).contains(&gpio),
+            Self::Esp32P4FunctionEv | Self::WaveshareP4Wifi6 => {
+                (16..=23).contains(&gpio) || (49..=54).contains(&gpio)
+            }
             Self::Esp32S31FunctionCore => (42..=57).contains(&gpio),
         }
     }

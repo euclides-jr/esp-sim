@@ -4,7 +4,7 @@ use gpui::{IntoElement, Render, SharedString, Window, div, px, rgb};
 pub(super) fn label(t: impl Into<SharedString>, c: u32) -> impl IntoElement {
     div().text_sm().text_color(rgb(c)).child(t.into())
 }
-const CATALOG: [(&str, PartKind); 16] = [
+const CATALOG: [(&str, PartKind); 17] = [
     ("Add LED", PartKind::Led),
     ("Add resistor", PartKind::Resistor),
     ("Add button", PartKind::Button),
@@ -19,6 +19,7 @@ const CATALOG: [(&str, PartKind); 16] = [
     ("Add audio codec", PartKind::Es8311),
     ("Add OLED", PartKind::Oled),
     ("Add 3.5 LCD (F)", PartKind::WaveshareLcd35F),
+    ("Add 5 DSI Touch", PartKind::Waveshare5Dsi),
     ("Add ADS1115", PartKind::Ads1115),
     ("Add I2C switch", PartKind::Tca9548a),
 ];
@@ -26,7 +27,12 @@ fn describe(kind: PartKind) -> &'static str {
     match kind {
         PartKind::Board(Board::XiaoEsp32C6) => "XIAO ESP32C6 · all header pins",
         PartKind::Board(Board::XiaoEsp32S3) => "XIAO ESP32S3 · all header pins",
-        PartKind::Board(Board::Esp32P4FunctionEv) => "ESP32-P4 Function EV Board · header J1",
+        PartKind::Board(Board::Esp32P4FunctionEv) => {
+            "ESP32-P4 Function EV Board · header J1 and DSI connector"
+        }
+        PartKind::Board(Board::WaveshareP4Wifi6) => {
+            "Waveshare ESP32-P4-WIFI6-DEV-KIT · header, DSI connector, audio codec pins · log over USB"
+        }
         PartKind::Board(Board::Esp32S31FunctionCore) => {
             "ESP32-S31-Function-CoreBoard-1 · header J2"
         }
@@ -38,6 +44,9 @@ fn describe(kind: PartKind) -> &'static str {
         PartKind::Resistor => "220 Ω · series connectivity only; no analog current model",
         PartKind::WaveshareLcd35F => {
             "320×480 ST7796S over SPI · GT911 touch over I2C: wire TP_SDA and TP_SCL, run, and click the glass"
+        }
+        PartKind::Waveshare5Dsi => {
+            "720×1280 HX8394 over MIPI DSI · backlight and GT911 touch on SDA and SCL: run, and click the glass"
         }
         PartKind::Knob => {
             "Potentiometer · drag or scroll to turn · SIG needs an ADC pin or an ADS1115 input"

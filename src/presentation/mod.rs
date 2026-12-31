@@ -35,20 +35,29 @@ struct Finger {
 /// What an LCD shows, and the texture made of it.
 struct LcdPicture {
     frame: Vec<u8>,
+    size: (usize, usize),
     rotation: Rotation,
     image: std::sync::Arc<gpui::RenderImage>,
     /// It may have a texture, which has to be released.
     drawn: bool,
 }
 impl LcdPicture {
-    fn new(frame: Vec<u8>, rotation: Rotation) -> Option<Self> {
-        let image = components::lcd_image(&frame, rotation)?;
+    fn new(frame: Vec<u8>, size: (usize, usize), rotation: Rotation) -> Option<Self> {
+        let image = components::lcd_image(&frame, size, rotation)?;
         Some(Self {
             frame,
+            size,
             rotation,
             image,
             drawn: false,
         })
+    }
+}
+/// Only the last picture of each display will be seen, and large ones take long to prepare.
+fn keep_last_pictures(events: &mut [SimulationEvent]) {
+    let mut seen = std::collections::HashSet::new();
+    for event in events.iter_mut().rev() {
+        event.display.take_if(|(id, _)| !seen.insert(id.clone()));
     }
 }
 /// What the speed button goes through.
@@ -385,7 +394,8 @@ impl Studio {
     ) -> (u16, u16) {
         let place = pointer - glass.origin;
         let place = (place.x / glass.size.width, place.y / glass.size.height);
-        part_shape::lcd_pixel(place, self.layout.rotation(id))
+        let size = self.kind(id).and_then(PartKind::color_pixels);
+        part_shape::lcd_pixel(place, size.unwrap_or((1, 1)), self.layout.rotation(id))
     }
     /// A finger that leaves the glass stays at its edge until it is lifted.
     fn drag_finger(&mut self, event: &gpui::MouseMoveEvent) {
@@ -494,6 +504,7 @@ impl Studio {
             crate::domain::PartKind::Oled => "oled",
             crate::domain::PartKind::Sht31 => "sensor",
             crate::domain::PartKind::WaveshareLcd35F => "lcd",
+            PartKind::Waveshare5Dsi => "panel",
             crate::domain::PartKind::Knob => "knob",
             crate::domain::PartKind::Ads1115 => "adc",
             crate::domain::PartKind::Tca9548a => "switch",
@@ -727,7 +738,9 @@ impl Studio {
                     // Firmware may cause thousands of events a second, so take all that
                     // are waiting at once.
                     let waiting = std::iter::from_fn(|| rx.try_recv().ok());
-                    for event in std::iter::once(first).chain(waiting) {
+                    let mut events: Vec<_> = std::iter::once(first).chain(waiting).collect();
+                    keep_last_pictures(&mut events);
+                    for event in events {
                         v.show_event(event, cx);
                     }
                     cx.notify();
@@ -771,14 +784,11 @@ impl Studio {
         }
     }
     fn show_frame(&mut self, id: String, frame: Vec<u8>) {
-        let is_lcd = self
-            .layout
-            .components
-            .iter()
-            .any(|p| p.id == id && p.kind == crate::domain::PartKind::WaveshareLcd35F);
-        if !is_lcd {
+        let Some(size) = self.kind(&id).and_then(PartKind::color_pixels) else {
             self.displays.insert(id, frame);
-        } else if let Some(lcd) = LcdPicture::new(frame, self.layout.rotation(&id)) {
+            return;
+        };
+        if let Some(lcd) = LcdPicture::new(frame, size, self.layout.rotation(&id)) {
             // Each frame is a new texture, so release the one it replaces.
             let old = self.lcds.insert(id, lcd);
             self.retire(old);
@@ -818,7 +828,9 @@ impl Studio {
             if lcd.rotation == rotation {
                 continue;
             }
-            if let Some(turned) = LcdPicture::new(std::mem::take(&mut lcd.frame), rotation) {
+            if let Some(turned) =
+                LcdPicture::new(std::mem::take(&mut lcd.frame), lcd.size, rotation)
+            {
                 replaced.push(std::mem::replace(lcd, turned));
             }
         }

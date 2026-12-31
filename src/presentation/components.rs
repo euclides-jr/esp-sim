@@ -10,14 +10,14 @@ use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px
 /// turned the way the panel is.
 pub(super) fn lcd_image(
     frame: &[u8],
+    (width, height): (usize, usize),
     rotation: Rotation,
 ) -> Option<std::sync::Arc<gpui::RenderImage>> {
-    let panel = crate::domain::st77xx::WAVESHARE_35_LCD_F;
     let pixels = frame
         .chunks_exact(3)
         .flat_map(|p| [p[2], p[1], p[0], 0xff])
         .collect();
-    let buffer = image::RgbaImage::from_raw(panel.width as u32, panel.height as u32, pixels)?;
+    let buffer = image::RgbaImage::from_raw(width as u32, height as u32, pixels)?;
     let buffer = match rotation {
         Rotation::Upright => buffer,
         Rotation::Quarter => image::imageops::rotate90(&buffer),
@@ -385,7 +385,12 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                             }))
                     })),
             ),
-        PartKind::WaveshareLcd35F => {
+        PartKind::WaveshareLcd35F | PartKind::Waveshare5Dsi => {
+            let (name, details) = if part.kind == PartKind::Waveshare5Dsi {
+                ("Waveshare 5-DSI-TOUCH-A", "HX8394 · GT911 · 720×1280")
+            } else {
+                ("Waveshare 3.5 LCD (F)", "ST7796S · GT911 · 320×480")
+            };
             let id = part.id.clone();
             // Where the glass is in the window, known once it is laid out.
             let glass = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
@@ -418,16 +423,8 @@ pub(super) fn render(studio: &Studio, part: &Component, cx: &Context<Studio>) ->
                             }),
                         ),
                 )
-                .child(caption(
-                    "Waveshare 3.5 LCD (F)",
-                    part_shape::caption_top(part),
-                    z,
-                ))
-                .child(note(
-                    "ST7796S · GT911 · 320×480",
-                    part_shape::caption_top(part) + 22.,
-                    z,
-                ))
+                .child(caption(name, part_shape::caption_top(part), z))
+                .child(note(details, part_shape::caption_top(part) + 22., z))
         }
     }
     .into_any_element()

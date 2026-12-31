@@ -197,7 +197,14 @@ impl Parts {
             }
             board.parts.insert(
                 name.clone(),
-                serde_json::json!({ "module": modules.join("gt911.wasm"), "pins": pins }),
+                serde_json::json!({
+                    "module": modules.join("gt911.wasm"),
+                    "pins": pins,
+                    "params": {
+                        "width": touch.size.0.to_string(),
+                        "height": touch.size.1.to_string(),
+                    },
+                }),
             );
             names.insert(touch.id.clone(), name);
         }
@@ -370,6 +377,9 @@ impl Parts {
             }
             if let Some(address) = part.get("addr") {
                 line += &format!(" addr={address}");
+            }
+            for (key, value) in part["params"].as_object().into_iter().flatten() {
+                line += &format!(" param:{key}={}", value.as_str().unwrap_or_default());
             }
             lines.push(line);
         }

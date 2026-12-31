@@ -1,5 +1,7 @@
 #[path = "domain/board.rs"]
 pub mod board;
+#[path = "domain/dsi_panel.rs"]
+pub mod dsi_panel;
 #[path = "domain/light.rs"]
 pub mod light;
 #[path = "domain/module.rs"]
@@ -22,6 +24,7 @@ pub enum PartKind {
     Oled,
     Sht31,
     WaveshareLcd35F,
+    Waveshare5Dsi,
     Knob,
     Ads1115,
     Tca9548a,
@@ -54,7 +57,16 @@ impl PartKind {
     }
     /// Displays are the parts that can be rotated.
     pub fn is_display(self) -> bool {
-        matches!(self, Self::Oled | Self::WaveshareLcd35F)
+        self == Self::Oled || self.color_pixels().is_some()
+    }
+    /// The width and height of a color display, in pixels.
+    pub fn color_pixels(self) -> Option<(usize, usize)> {
+        let small = st77xx::WAVESHARE_35_LCD_F;
+        match self {
+            Self::WaveshareLcd35F => Some((small.width, small.height)),
+            Self::Waveshare5Dsi => Some((dsi_panel::WIDTH, dsi_panel::HEIGHT)),
+            _ => None,
+        }
     }
     pub fn pins(self) -> &'static [&'static str] {
         match self {
@@ -79,6 +91,7 @@ impl PartKind {
                 "SC2", "SD3", "SC3", "SD4", "SC4", "SD5", "SC5", "SD6", "SC6", "SD7", "SC7",
             ],
             Self::Ads1115 => &["VCC", "GND", "SCL", "SDA", "ADDR", "A0", "A1", "A2", "A3"],
+            Self::Waveshare5Dsi => &["VCC", "GND", "SDA", "SCL", "DSI"],
             Self::WaveshareLcd35F => &[
                 "VCC", "GND", "MOSI", "SCLK", "CS", "DC", "RST", "BL", "TP_SDA", "TP_SCL",
                 "TP_INT", "TP_RST",
@@ -322,12 +335,21 @@ impl SpiDisplayRoute {
         Ok(())
     }
 }
+/// A MIPI DSI panel. The chip has one DSI host, on pads of its own.
+#[derive(Clone, Default, PartialEq)]
+pub struct DsiDisplayRoute {
+    pub id: String,
+    /// The SCL and SDA of its backlight controller. Without them it stays dark.
+    pub i2c: Option<(u8, u8)>,
+}
 /// The touch controller of an LCD. It can be polled, and the module pulls its reset up, so
 /// INT and RST are optional.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TouchRoute {
     /// Of the LCD.
     pub id: String,
+    /// The width and height of the panel.
+    pub size: (usize, usize),
     pub bus: I2cBus,
     pub int: Option<u8>,
     pub rst: Option<u8>,
@@ -413,6 +435,7 @@ pub struct ModuleRoute {
 pub struct Wiring {
     pub board: Board,
     pub lcds: Vec<SpiDisplayRoute>,
+    pub dsi: Option<DsiDisplayRoute>,
     pub touches: Vec<TouchRoute>,
     pub displays: Vec<DisplayRoute>,
     pub sensors: Vec<SensorRoute>,
@@ -425,6 +448,15 @@ pub struct Wiring {
     pub modules: Vec<ModuleRoute>,
 }
 impl Wiring {
+    fn add_touch(&mut self, route: TouchRoute) -> Result<(), String> {
+        if self.touches.iter().any(|other| other.bus == route.bus) {
+            return Err(
+                "Two LCDs' touch controllers have the same addresses; put them on separate buses or channels of an I2C switch".into(),
+            );
+        }
+        self.touches.push(route);
+        Ok(())
+    }
     /// esp-emu lets one part listen to a data pin, so two amplifiers cannot be a stereo pair.
     fn check_sound(&self) -> Result<(), String> {
         let amplifiers = self
@@ -724,12 +756,34 @@ impl Layout {
                         wiring.lcds.push(route);
                     }
                     if let Some(route) = self.touch(&part.id)? {
-                        if wiring.touches.iter().any(|other| other.bus == route.bus) {
-                            return Err(
-                                "Two LCDs' touch controllers have the same addresses; put them on separate buses or channels of an I2C switch".into(),
-                            );
+                        wiring.add_touch(route)?;
+                    }
+                }
+                PartKind::Waveshare5Dsi if powered(&part.id) => {
+                    let bus = self.i2c_bus(&part.id, I2C_PINS)?;
+                    let i2c = match bus {
+                        Some(I2cBus::Board { scl, sda }) => Some((scl, sda)),
+                        Some(I2cBus::Channel { .. }) => {
+                            return Err("A DSI panel behind an I2C switch is not supported".into());
                         }
-                        wiring.touches.push(route);
+                        None => None,
+                    };
+                    let link = self.connected_pins((&part.id, "DSI"), false);
+                    if link.contains(&("board".into(), "DSI".into())) {
+                        if wiring.dsi.is_some() {
+                            return Err("The chip can drive only one DSI panel".into());
+                        }
+                        let id = part.id.clone();
+                        wiring.dsi = Some(DsiDisplayRoute { id, i2c });
+                    }
+                    if let Some(bus) = bus {
+                        wiring.add_touch(TouchRoute {
+                            id: part.id.clone(),
+                            size: (dsi_panel::WIDTH, dsi_panel::HEIGHT),
+                            bus,
+                            int: None,
+                            rst: None,
+                        })?;
                     }
                 }
                 _ => {}
@@ -802,8 +856,10 @@ impl Layout {
         {
             return Err(format!("{id}: touch signals must use GPIOs of their own"));
         }
+        let panel = st77xx::WAVESHARE_35_LCD_F;
         Ok(Some(TouchRoute {
             id: id.into(),
+            size: (panel.width, panel.height),
             bus,
             int,
             rst,
@@ -1014,6 +1070,9 @@ mod tests {
         parts: &[(&str, PartKind)],
         wires: &[(&str, &str)],
     ) -> Result<Wiring, String> {
+        powered_layout(parts, wires).wiring()
+    }
+    fn powered_layout(parts: &[(&str, PartKind)], wires: &[(&str, &str)]) -> Layout {
         let end = |name: &str| {
             let (component, pin) = name.split_once('.').unwrap();
             PinRef {
@@ -1046,7 +1105,7 @@ mod tests {
                 from: end(from),
                 to: end(to),
             }));
-        layout.wiring()
+        layout
     }
     /// Two knobs, and two ADCs on one bus.
     fn external_adcs(extra: &[(&str, &str)]) -> Result<Wiring, String> {
@@ -1160,6 +1219,7 @@ mod tests {
             lcd(&wired).unwrap().touches,
             [TouchRoute {
                 id: "lcd".into(),
+                size: (320, 480),
                 bus: I2cBus::Board { scl: 23, sda: 22 },
                 int: None,
                 rst: Some(2),
@@ -1176,6 +1236,24 @@ mod tests {
         ] {
             assert!(lcd(&[&bus, clash].concat()).is_err(), "{clash:?}");
         }
+    }
+    #[test]
+    fn a_dsi_panel_needs_its_link_and_lights_up_over_i2c() {
+        let circuit = |wires: &[(&str, &str)]| {
+            let kind = PartKind::Waveshare5Dsi;
+            let mut layout = powered_layout(&[("p", kind), ("q", kind)], wires);
+            layout.components[0].kind = PartKind::Board(Board::WaveshareP4Wifi6);
+            layout.wiring()
+        };
+        let layout = |wires: &[(&str, &str)]| circuit(wires).unwrap();
+        assert!(layout(&[]).dsi.is_none());
+        let link = ("p.DSI", "board.DSI");
+        assert_eq!(layout(&[link]).dsi.unwrap().i2c, None);
+        let bus = [("p.SDA", "board.GPIO7"), ("p.SCL", "board.GPIO8")];
+        let wired = layout(&[&bus[..], &[link]].concat());
+        assert_eq!(wired.dsi.unwrap().i2c, Some((8, 7)));
+        assert_eq!(wired.touches[0].size, (720, 1280));
+        assert!(circuit(&[link, ("q.DSI", "board.DSI")]).is_err());
     }
     #[test]
     fn external_adc_reads_knobs_without_a_board_pin() {

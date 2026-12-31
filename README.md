@@ -136,9 +136,29 @@ cd four-displays
 ../../../target/debug/esp-sim
 ```
 
+## Waveshare 5-DSI-TOUCH-A
+
+"Add 5 DSI Touch" places the 720×1280 panel with its HX8394 controller, for the MIPI DSI host
+of the ESP32-P4. Wire VCC→3V3, GND→GND, and DSI to the DSI pin of a P4 board, which stands for
+the whole ribbon cable. SDA and SCL carry the backlight controller (0x45) and the GT911 touch
+controller; without them the panel stays dark and feels nothing. On the Waveshare board they
+are GPIO7 and GPIO8.
+
+The panel shows a 720×1280 stream in RGB565 or RGB888 on virtual channel 0, once firmware has
+taken it out of sleep, turned it on, and set the backlight. A stream of another size is
+reported in the log. The other setup commands (voltages, timing, gamma, mirroring) are accepted
+and ignored, so a mistake in those only shows on hardware, and reads are answered with zeros. A
+chip has one DSI host, so a circuit has one panel.
+
+Firmware built with esp-hal 1.2 hangs at its first interrupt in esp-emu 1.7.0 on the P4, whose
+interrupt status registers always read zero there. The P4 dev kit project works around that in
+its copy of esp-hal; see `simulator/README.md` there. With that project beside this one and
+its firmware built with `simulator/build.sh`, `cargo run --bin dsi_probe` checks the picture,
+touch, and a chip reset end to end.
+
 ## Rotating a display
 
-Select an LCD or OLED and press `R`, or click "Rotate" in the properties, to turn it a
+Select an LCD, DSI panel, or OLED and press `R`, or click "Rotate" in the properties, to turn it a
 quarter clockwise. This turns the module as if by hand: pins, wires, and picture turn
 together, and a running simulation goes on. Touch follows the picture. Firmware for a landscape screen therefore has
 to draw in landscape itself, as on hardware. The angle is saved with the circuit.
@@ -265,6 +285,7 @@ Select the board on the canvas to put another one in its place:
 | XIAO ESP32C6 | ESP32-C6 | GPIO0–GPIO3 |
 | XIAO ESP32S3 | ESP32-S3 | GPIO1–GPIO9 |
 | ESP32-P4 Function EV Board | ESP32-P4 | GPIO20–GPIO23, GPIO53, GPIO54 |
+| Waveshare ESP32-P4-WIFI6-DEV-KIT | ESP32-P4 | GPIO20–GPIO23, GPIO53, GPIO54 |
 | ESP32-S31-Function-CoreBoard-1 | ESP32-S31 | GPIO42–GPIO49 |
 | DFRobot DFR1154 | ESP32-S3 | GPIO1–GPIO9, GPIO14–GPIO18 |
 
@@ -279,6 +300,17 @@ MAX98357A to the last three. The camera, microphone, SD card, infrared light, an
 sensor are not simulated. The log shows its USB port, as on hardware, so
 anything firmware prints to UART0 is missing. 3V3 stands in for the separate 5 V supply
 a real LCD (F) needs.
+
+The Waveshare P4 board has its DISPLAY connector as the pin DSI, and the pins of its audio
+codec on the right, for an ES8311 part; the codec's amplifier is on GPIO53. Its log is that of
+the USB port, too. Its camera, SD card, and Ethernet are not simulated.
+
+Its Wi-Fi is: a second esp-emu runs the board's ESP32-C6 with Espressif's ESP-Hosted firmware.
+Have the firmware join `ESP-Studio` with the password `esp-studio`. It gets the address 10.0.2.2
+and reaches the internet and your local network through this computer, which is 10.0.2.1 to it.
+**What it sends there is real.** Nothing can connect to the firmware from outside, and a local
+network that itself uses 10.0.2.x is out of reach. With the P4 dev kit project beside this one,
+as for the DSI panel, `cargo run --bin wifi_probe` checks joining, also after a chip reset.
 
 `examples/chips-demo` blinks an LED, reads a button, and reads an SHT31 on the last three.
 The ESP32-S3 needs Espressif's Rust toolchain (`espup install`); the others use stable Rust:

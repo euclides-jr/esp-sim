@@ -1,5 +1,5 @@
 use super::clock::ClockHold;
-use super::{controls::Controls, lcd, parts::Parts, protocol::*};
+use super::{controls::Controls, coprocessor::Coprocessor, dsi, lcd, parts::Parts, protocol::*};
 use crate::application::{Pace, SimulationEvent, Simulator};
 use std::{
     io::{self, BufRead},
@@ -58,7 +58,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// as a crash or a signal. It is tied to the thread that spawns the child, so start
 /// simulations from one that lives as long as the app.
 #[cfg(target_os = "linux")]
-fn die_with_parent(command: &mut Command) {
+pub(super) fn die_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     let parent = std::process::id();
     // SAFETY: runs between fork and exec, where only async-signal-safe calls are allowed.
@@ -174,7 +174,7 @@ fn address_after(line: &str, announcement: &str) -> Option<SocketAddr> {
     address.trim().parse().ok()
 }
 
-/// Connects the circuit to the chip. Returns the connection of everything but the LCDs,
+/// Connects the circuit to the chip. Returns the connection of everything but the color displays,
 /// and the level of every pin.
 fn join(
     address: SocketAddr,
@@ -184,12 +184,16 @@ fn join(
     for route in &wiring.lcds {
         lcd::attach(address, route, events.clone())?;
     }
+    if let Some(route) = &wiring.dsi {
+        dsi::attach(address, route, events.clone())?;
+    }
     let pins = |parts: &[(String, u8)]| parts.iter().map(|(_, pin)| *pin).collect::<Vec<_>>();
     let mut claims = vec![
         Claim::gpio(pins(&wiring.buttons), [], pins(&wiring.leds)),
         Claim::en(),
     ];
-    claims.extend(wiring.displays.iter().map(Claim::i2c));
+    let displays = wiring.displays.iter();
+    claims.extend(displays.map(|oled| Claim::i2c(oled.address, oled.scl, oled.sda)));
     let mut stream = connect(address)?;
     let levels = register(&mut stream, "esp-sim", &claims)?;
     Ok((stream, levels))
@@ -211,6 +215,8 @@ pub struct EspEmulator {
     /// Where the modules of the parts that esp-emu runs are.
     part_modules: PathBuf,
     process: Option<Child>,
+    /// The chip next to it that has the Wi-Fi, on a board with one.
+    coprocessor: Option<Coprocessor>,
     /// Whether the computer plays the speakers.
     sound: Arc<AtomicBool>,
     firmware: Option<LoadedFirmware>,
@@ -267,6 +273,16 @@ impl Simulator for EspEmulator {
         };
         #[cfg(target_os = "linux")]
         die_with_parent(&mut command);
+        let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
+        self.coprocessor = match wiring.board.wifi_reset() {
+            Some(pin) => Some(Coprocessor::start(
+                &self.part_modules,
+                pin,
+                &mut command,
+                tx.clone(),
+            )?),
+            None => None,
+        };
         let mut child = command.spawn()?;
         self.gpio = Arc::new(Mutex::new(None));
         self.clock = Arc::new(AtomicU64::new(0));
@@ -274,7 +290,6 @@ impl Simulator for EspEmulator {
         self.pressed_buttons.clear();
         self.firmware = Some(LoadedFirmware::new(firmware));
         let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = async_channel::unbounded::<SimulationEvent>();
         let Announced { cosim, control } = follow_log(child.stderr.take().unwrap(), tx.clone());
         self.process = Some(child);
         #[cfg(target_os = "linux")]
@@ -542,6 +557,7 @@ impl Simulator for EspEmulator {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.coprocessor = None;
         *self.gpio.lock().unwrap() = None;
         self.controls = None;
         self.clock_hold = None;

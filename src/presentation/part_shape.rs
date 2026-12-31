@@ -21,6 +21,7 @@ fn upright_size(kind: PartKind) -> (f32, f32) {
         PartKind::Oled => (284., 210.),
         PartKind::Sht31 => (240., 190.),
         PartKind::WaveshareLcd35F => (400., 450.),
+        PartKind::Waveshare5Dsi => (460., 720.),
         PartKind::Knob => (130., 150.),
         PartKind::Ads1115 => (190., 230.),
         PartKind::Tca9548a => (150., 450.),
@@ -42,6 +43,7 @@ fn caption_room(kind: PartKind) -> f32 {
 pub(super) fn glass(part: &Component) -> Rect {
     let (x, y, w, h) = match part.kind {
         PartKind::Oled => (14., 34., 256., 128.),
+        PartKind::Waveshare5Dsi => (80., 24., 360., 640.),
         _ => (80., 24., 240., 360.),
     };
     turn_with(part, Rect { x, y, w, h })
@@ -50,6 +52,7 @@ pub(super) fn glass(part: &Component) -> Rect {
 pub(super) fn caption_top(part: &Component) -> f32 {
     let tops = match part.kind {
         PartKind::Oled => [8., 12., 182., 12.],
+        PartKind::Waveshare5Dsi => [672., 32., 12., 388.],
         _ => [396., 32., 14., 324.],
     };
     tops[part.rotation as usize]
@@ -81,15 +84,15 @@ pub(super) fn turn(rect: Rect, (width, height): (f32, f32), rotation: Rotation) 
 }
 /// The pixel of an LCD at a place on its turned glass, or the nearest one. The place is
 /// given in parts of the glass's width and height as they are on the canvas.
-pub(super) fn lcd_pixel((x, y): (f32, f32), rotation: Rotation) -> (u16, u16) {
-    let panel = crate::domain::st77xx::WAVESHARE_35_LCD_F;
+pub(super) fn lcd_pixel(
+    (x, y): (f32, f32),
+    (width, height): (usize, usize),
+    rotation: Rotation,
+) -> (u16, u16) {
     let place = Rect { x, y, w: 0., h: 0. };
     let upright = turn(place, (1., 1.), rotation.inverse());
     let pixel = |part: f32, count: usize| (part * count as f32).clamp(0., count as f32 - 1.) as u16;
-    (
-        pixel(upright.x, panel.width),
-        pixel(upright.y, panel.height),
-    )
+    (pixel(upright.x, width), pixel(upright.y, height))
 }
 fn turn_side(side: Side, rotation: Rotation) -> Side {
     const CLOCKWISE: [Side; 4] = [Side::Left, Side::Top, Side::Right, Side::Bottom];
@@ -141,6 +144,7 @@ pub(super) fn terminal(part: &Component, pin: &str) -> Option<Terminal> {
         PartKind::Es8311 => (Side::Right, 60. + 30. * (index - 5.)),
         // The panel on one side and its touch controller on the other.
         PartKind::WaveshareLcd35F if index < 8. => (Side::Left, 50. + 50. * index),
+        PartKind::Waveshare5Dsi => (Side::Left, 60. + 60. * index),
         PartKind::WaveshareLcd35F => (Side::Right, 50. + 50. * (index - 8.)),
         // Evenly along the bottom.
         _ => {
@@ -218,7 +222,11 @@ mod tests {
 
     #[test]
     fn a_turned_display_keeps_its_pins_on_an_edge_and_off_its_glass() {
-        for kind in [PartKind::Oled, PartKind::WaveshareLcd35F] {
+        for kind in [
+            PartKind::Oled,
+            PartKind::WaveshareLcd35F,
+            PartKind::Waveshare5Dsi,
+        ] {
             for rotation in Rotation::ALL {
                 let part = Component {
                     id: "display".into(),
@@ -257,10 +265,13 @@ mod tests {
         let seen = [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)];
         for (place, rotation) in seen.into_iter().zip(Rotation::ALL) {
             let near = |(x, y): (u16, u16)| x.abs_diff(80) <= 1 && y.abs_diff(120) <= 1;
-            assert!(near(lcd_pixel(place, rotation)), "{rotation:?}");
+            assert!(near(lcd_pixel(place, (320, 480), rotation)), "{rotation:?}");
         }
-        assert_eq!(lcd_pixel((-0.1, 1.1), Rotation::Upright), (0, 479));
-        assert_eq!(lcd_pixel((1., 0.), Rotation::Quarter), (0, 0));
+        assert_eq!(
+            lcd_pixel((-0.1, 1.1), (320, 480), Rotation::Upright),
+            (0, 479)
+        );
+        assert_eq!(lcd_pixel((1., 0.), (320, 480), Rotation::Quarter), (0, 0));
     }
     #[test]
     fn turning_goes_clockwise() {

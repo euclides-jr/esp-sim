@@ -1,4 +1,4 @@
-use crate::domain::{DisplayRoute, SpiDisplayRoute};
+use crate::domain::SpiDisplayRoute;
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -49,11 +49,11 @@ impl Claim {
         fld(3, mask(lights), &mut gpio);
         Self::new(1, &gpio)
     }
-    pub(super) fn i2c(display: &DisplayRoute) -> Self {
+    pub(super) fn i2c(address: u8, scl: u8, sda: u8) -> Self {
         let mut i2c = vec![];
-        fld(1, display.address.into(), &mut i2c);
-        fld(2, display.scl.into(), &mut i2c);
-        fld(3, display.sda.into(), &mut i2c);
+        fld(1, address.into(), &mut i2c);
+        fld(2, scl.into(), &mut i2c);
+        fld(3, sda.into(), &mut i2c);
         Self::new(2, &i2c)
     }
     pub(super) fn spi(lcd: &SpiDisplayRoute) -> Self {
@@ -62,6 +62,12 @@ impl Claim {
         fld(2, lcd.sclk.into(), &mut spi);
         fld(3, lcd.mosi.into(), &mut spi);
         Self::new(3, &spi)
+    }
+    /// The panel on a virtual channel of the MIPI DSI link.
+    pub(super) fn dsi(virtual_channel: u8) -> Self {
+        let mut dsi = vec![];
+        fld(1, virtual_channel.into(), &mut dsi);
+        Self::new(20, &dsi)
     }
     /// The chip runs only as far as the connection lets it.
     pub(super) fn time() -> Self {
